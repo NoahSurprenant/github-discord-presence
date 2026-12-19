@@ -9,9 +9,10 @@ COPY src ./src
 RUN dotnet publish src/GitHubDiscordPresence/GitHubDiscordPresence.csproj -c Release -o /app /p:UseAppHost=false /p:SourceRevisionId=$SOURCE_REVISION
 
 FROM mcr.microsoft.com/dotnet/runtime:11.0 AS final
-# The SDK links against ALSA, PulseAudio and X11 (for voice and its overlay, unused here) and won't load without them.
+# The SDK links against libatomic, ALSA, PulseAudio and X11 (the last three for voice and its overlay, unused here) and
+# won't load without them.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libasound2t64 libpulse0 libx11-6 \
+ && apt-get install -y --no-install-recommends libatomic1 libasound2t64 libpulse0 libx11-6 \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app .
