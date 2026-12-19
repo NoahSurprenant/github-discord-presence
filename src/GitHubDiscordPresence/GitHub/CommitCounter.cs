@@ -1,0 +1,72 @@
+using Microsoft.Extensions.Logging;
+
+namespace GitHubDiscordPresence.GitHub;
+
+/// <summary>
+/// Finds the commits each push brought, by the user. A push event only names the commits on either side of it, so
+/// the commits between are asked of the compare API: before...head for an existing branch, default...head for a new
+/// one. Commits by other people (master merged into a branch) don't count. A push never changes, so each is asked
+/// about once.
+/// </summary>
+public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> logger)
+{
+    private readonly Dictionary<long, IReadOnlyCollection<string>> _byPush = [];
+    private readonly Dictionary<string, string?> _defaultBranches = [];
+
+    /// <summary>The user's commit SHAs per push, for every push given; pushes that can't be read count none.</summary>
+    public async Task<IReadOnlyDictionary<long, IReadOnlyCollection<string>>> CountAsync(
+        IEnumerable<GitHubEvent> pushes, string login, CancellationToken ct)
+    {
+        var result = new Dictionary<long, IReadOnlyCollection<string>>();
+        foreach (var e in pushes)
+        {
+            if (e.Push is not { } push)
+                continue;
+            if (!_byPush.TryGetValue(push.PushId, out var shas))
+            {
+                shas = await ReadAsync(e.RepoName, push, login, ct);
+                _byPush[push.PushId] = shas;
+            }
+            result[push.PushId] = shas;
+        }
+        // Forget pushes that left the window.
+        foreach (var gone in _byPush.Keys.Where(k => !result.ContainsKey(k)).ToList())
+            _byPush.Remove(gone);
+        return result;
+    }
+
+    private async Task<IReadOnlyCollection<string>> ReadAsync(string repo, PushPayload push, string login, CancellationToken ct)
+    {
+        IReadOnlyList<(string Sha, string? Author)>? commits;
+        if (!push.CreatesBranch)
+        {
+            commits = await github.CompareAsync(repo, push.Before, push.Head, ct);
+        }
+        else
+        {
+            var defaultBranch = await DefaultBranchAsync(repo, ct);
+            // A new default branch (a new repository) or an unreadable repository: only the head is known.
+            if (defaultBranch is null || defaultBranch == push.BranchName)
+                commits = await github.GetCommitAsync(repo, push.Head, ct) is { } head ? [head] : null;
+            else
+                commits = await github.CompareAsync(repo, defaultBranch, push.Head, ct);
+        }
+
+        if (commits is null)
+        {
+            logger.LogDebug("Push {PushId} can no longer be compared; counting no commits", push.PushId);
+            return [];
+        }
+        return commits
+            .Where(c => string.Equals(c.Author, login, StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Sha)
+            .ToHashSet();
+    }
+
+    private async Task<string?> DefaultBranchAsync(string repo, CancellationToken ct)
+    {
+        if (!_defaultBranches.TryGetValue(repo, out var branch))
+            _defaultBranches[repo] = branch = await github.GetDefaultBranchAsync(repo, ct);
+        return branch;
+    }
+}

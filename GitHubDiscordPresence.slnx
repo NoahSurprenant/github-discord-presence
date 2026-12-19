@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GitHubDiscordPresence/GitHubDiscordPresence.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GitHubDiscordPresence.Tests/GitHubDiscordPresence.Tests.csproj" />
+  </Folder>
+</Solution>

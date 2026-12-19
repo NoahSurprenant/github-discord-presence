@@ -1,0 +1,75 @@
+image:
+  repository: ghcr.io/noahsurprenant/github-discord-presence
+  # A tag, or a tag@sha256 digest; defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+# The image carries Discord's SDK and is private: a pull secret that can read it.
+imagePullSecrets: []
+
+# The Discord application whose name is the presence's "Playing ..." line (Developer Portal, General Information).
+# Required, quoted (an 18-19 digit ID is too long for a YAML number). Its OAuth2 settings need Public Client on; the Social SDK must be enabled for it.
+applicationId: ""
+
+github:
+  # A Secret holding a GitHub token (required). Classic with the repo scope, or fine-grained with Contents and
+  # Metadata read on all your repositories: the README's "GitHub tokens" says what each needs and what the log warns.
+  # Private repositories show only as "a private repo".
+  existingSecret: ""
+  key: GITHUB_TOKEN
+
+# Seconds each card shows before the next (at least 5; Discord allows about 5 presence updates in 20 seconds).
+rotationSeconds: 20
+# The picture shown for a private repository. Empty: the app's default (the GitHub mark).
+privateImageUrl: ""
+
+# The Discord tokens live here, so a restart needs no new sign-in.
+persistence:
+  size: 100Mi
+  storageClassName: ""
+
+env: []
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 96Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# The .NET runtime image's non-root user (APP_UID); fsGroup lets it write the volume.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1654
+  runAsGroup: 1654
+  fsGroup: 1654
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podLabels: {}
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+networkPolicy:
+  enabled: true
+  # Where DNS is; the default fits most clusters' kube-dns / CoreDNS.
+  dns:
+    to:
+      - namespaceSelector: {}
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+  # HTTPS out to GitHub and Discord. Their addresses change, so it's any public address; private ranges are left out.
+  internetExcept:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 169.254.0.0/16

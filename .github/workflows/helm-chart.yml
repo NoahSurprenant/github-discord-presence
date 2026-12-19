@@ -1,0 +1,104 @@
+# The Helm chart (charts/github-discord-presence): lint, unit tests (helm-unittest) and a schema check of every
+# ci/*-values.yaml render, on pull requests and master. On master, a chart version not published yet is packaged,
+# pushed to oci://ghcr.io/noahsurprenant/charts, signed keyless (cosign) and tagged
+# github-discord-presence-chart-<version> in git. helm comes with GitHub's runner image.
+name: Helm chart
+
+on:
+  pull_request:
+    branches: [ "master" ]
+    paths: [ "charts/**", ".github/workflows/helm-chart.yml" ]
+  push:
+    branches: [ "master" ]
+    paths: [ "charts/**", ".github/workflows/helm-chart.yml" ]
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older runs. Master runs queue one after another (never cancelled), so an
+# older chart run never finishes last.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CHART: charts/github-discord-presence
+  CHART_NAME: github-discord-presence
+  CHART_REPO: oci://ghcr.io/noahsurprenant/charts
+  KUBERNETES_OLDEST: "1.30.0"
+  KUBERNETES_NEWEST: "1.36.0"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint
+        run: |
+          set -euo pipefail
+          for values in "$CHART"/ci/*-values.yaml; do
+            helm lint "$CHART" --strict -f "$values"
+          done
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          # Helm 4 verifies plugins and helm-unittest is not signed; Helm 3 has no such flag.
+          if helm version --short | grep -q "^v3"; then verify=; else verify=--verify=false; fi
+          helm plugin install https://github.com/helm-unittest/helm-unittest $verify
+          helm unittest "$CHART"
+      - name: Schema check
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          for k8s in "$KUBERNETES_OLDEST" "$KUBERNETES_NEWEST"; do
+          for values in "$CHART"/ci/*-values.yaml; do
+            helm template ci "$CHART" -n presence-ci -f "$values" --kube-version "$k8s" \
+              | ./kubeconform -strict -summary -kubernetes-version "$k8s" -schema-location default
+          done
+          done
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the chart's git tag
+      packages: write
+      id-token: write   # keyless signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(helm show chart "$CHART" | sed -n 's/^version: *//p')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$CHART_NAME-chart-$version" >/dev/null; then
+            echo "Chart $version is already published; bump version in Chart.yaml to publish."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Package, push and sign
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package "$CHART" -d dist
+          helm push "dist/$CHART_NAME-$VERSION.tgz" "$CHART_REPO" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: *//p' push.log)
+          echo "$GH_TOKEN" | cosign login ghcr.io -u "${{ github.actor }}" --password-stdin
+          cosign sign --yes "ghcr.io/noahsurprenant/charts/$CHART_NAME@$digest"
+      - name: Tag
+        if: steps.version.outputs.new == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git tag "$CHART_NAME-chart-$VERSION" "$GITHUB_SHA"
+          git push origin "$CHART_NAME-chart-$VERSION"

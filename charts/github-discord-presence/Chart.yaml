@@ -1,0 +1,9 @@
+apiVersion: v2
+name: github-discord-presence
+description: Shows a GitHub user's recent activity as their Discord Rich Presence, from a headless pod
+type: application
+# Bump on every chart change: CI publishes each new version (oci://ghcr.io/noahsurprenant/charts/github-discord-presence)
+# and tags it github-discord-presence-chart-<version>.
+version: 0.1.0
+appVersion: "latest"
+kubeVersion: ">=1.30.0-0"
