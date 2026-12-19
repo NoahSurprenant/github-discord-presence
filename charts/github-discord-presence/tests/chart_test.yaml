@@ -84,10 +84,21 @@ tests:
       - failedTemplate:
           errorMessage: github.existingSecret is required (a Secret with the GitHub token)
 
-  - it: keeps the volume through an uninstall
+  - it: keeps the volume through an uninstall, by Helm or by Argo CD (which renders with helm template)
     template: templates/pvc.yaml
     asserts:
       - equal: { path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep }
+      - equal: { path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: Delete=false }
+
+  - it: reads not ready while a Discord sign-in waits for approval
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].readinessProbe.exec.command"
+          value: [/bin/sh, -c, test ! -e /tmp/discord-sign-in-needed]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Presence__SignInMarker, value: /tmp/discord-sign-in-needed }
 
   - it: lets out only DNS and HTTPS to public addresses, and nothing in
     template: templates/networkpolicy.yaml
