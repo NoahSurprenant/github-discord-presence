@@ -40,32 +40,37 @@ public sealed class DiscordAuth(HttpClient http, ulong applicationId, TimeProvid
             while (time.GetUtcNow() < deadline)
             {
                 await Task.Delay(interval, time, ct);
-                var (token, error) = await TryPostAsync("oauth2/token", new()
+                TokenSet? token;
+                string? error;
+                try
                 {
-                    ["client_id"] = applicationId.ToString(),
-                    ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
-                    ["device_code"] = code.DeviceCode,
-                }, ct);
+                    (token, error) = await TryPostAsync("oauth2/token", new()
+                    {
+                        ["client_id"] = applicationId.ToString(),
+                        ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
+                        ["device_code"] = code.DeviceCode,
+                    }, ct);
+                }
+                catch (HttpRequestException e)
+                {
+                    (token, error) = (null, e.Message);
+                }
                 if (token is not null)
                 {
                     logger.LogInformation("Signed in to Discord");
                     return token;
                 }
-                switch (error)
+                if (error == "slow_down")
+                    interval += TimeSpan.FromSeconds(5);
+                // Only an answer about this code ends it; anything else (a 502, a 429) is passing, and the user may
+                // be typing this code right now.
+                if (error is "access_denied" or "expired_token" or "invalid_grant")
                 {
-                    case "authorization_pending":
-                        continue;
-                    case "slow_down":
-                        interval += TimeSpan.FromSeconds(5);
-                        continue;
-                    case "access_denied":
-                        logger.LogWarning("The Discord sign-in was declined; asking again");
-                        break;
-                    default:
-                        logger.LogWarning("The Discord sign-in failed ({Error}); asking again", error);
-                        break;
+                    logger.LogWarning("The Discord sign-in ended ({Error}); asking again", error);
+                    break;
                 }
-                break;
+                if (error is not ("authorization_pending" or "slow_down"))
+                    logger.LogWarning("Polling the Discord sign-in failed ({Error}); trying again", error);
             }
         }
     }

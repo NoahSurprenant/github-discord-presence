@@ -66,10 +66,14 @@ public static class ActivitySummarizer
             .Select(r => new MostActiveRepo(RepoRef.Of(r.Latest), r.Shas.Count))
             .FirstOrDefault();
 
+        // With commits counted, a repository counts only if some of them landed there (not for pushing someone
+        // else's commits); with none counted, every repository pushed to.
+        var repos = commits > 0 ? commitsByRepo.Count(r => r.Shas.Count > 0) : commitsByRepo.Count;
+
         return new ActivitySummary(
             commits,
             pushes.Count,
-            commitsByRepo.Count,
+            repos,
             merges.Count,
             pushes.Count > 0 ? new LatestPush(RepoRef.Of(pushes[0]), pushes[0].CreatedAt) : null,
             top,

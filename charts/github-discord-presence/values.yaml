@@ -7,7 +7,7 @@ image:
 imagePullSecrets: []
 
 # The Discord application whose name is the presence's "Playing ..." line (Developer Portal, General Information).
-# Required. Its OAuth2 settings need Public Client on; the Social SDK must be enabled for it.
+# Required, quoted (an 18-19 digit ID is too long for a YAML number). Its OAuth2 settings need Public Client on; the Social SDK must be enabled for it.
 applicationId: ""
 
 github:
@@ -16,7 +16,7 @@ github:
   existingSecret: ""
   key: GITHUB_TOKEN
 
-# Seconds each card shows before the next.
+# Seconds each card shows before the next (at least 5; Discord allows about 5 presence updates in 20 seconds).
 rotationSeconds: 20
 # The picture shown for a private repository. Empty: the app's default (the GitHub mark).
 privateImageUrl: ""

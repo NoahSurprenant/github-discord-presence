@@ -42,6 +42,7 @@ public sealed class GitHubClient(HttpClient http)
     {
         var events = new List<GitHubEvent>();
         TimeSpan? poll = null;
+        string? etag = null;
         for (var page = 1; page <= MaxPages; page++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, $"users/{Uri.EscapeDataString(login)}/events?per_page=100&page={page}");
@@ -54,7 +55,7 @@ public sealed class GitHubClient(HttpClient http)
                 return new EventsPage(_events, poll, Changed: false);
             response.EnsureSuccessStatusCode();
             if (page == 1)
-                _etag = response.Headers.ETag?.ToString();
+                etag = response.Headers.ETag?.ToString();
 
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             var batch = doc.RootElement.EnumerateArray().Select(GitHubEvent.Parse).ToList();
@@ -62,6 +63,8 @@ public sealed class GitHubClient(HttpClient http)
             if (batch.Count < 100 || batch[^1].CreatedAt < since)
                 break;
         }
+        // Only once every page arrived: a 304 for this ETag must mean these events.
+        _etag = etag;
         _events = events;
         return new EventsPage(events, poll, Changed: true);
     }
@@ -75,11 +78,11 @@ public sealed class GitHubClient(HttpClient http)
 
     /// <summary>
     /// The commits in <paramref name="head"/> that <paramref name="baseRef"/> doesn't have, as (sha, author login)
-    /// pairs, or null if GitHub can't compare them any more (a branch force-pushed or deleted since).
+    /// pairs (up to 250, which the unpaged response lists; per_page would page them 100 at a time), or null if GitHub can't compare them any more (a branch force-pushed or deleted since).
     /// </summary>
     public async Task<IReadOnlyList<(string Sha, string? Author)>?> CompareAsync(string repo, string baseRef, string head, CancellationToken ct)
     {
-        using var doc = await GetJsonAsync($"repos/{repo}/compare/{Uri.EscapeDataString(baseRef)}...{Uri.EscapeDataString(head)}?per_page=250", ct);
+        using var doc = await GetJsonAsync($"repos/{repo}/compare/{Uri.EscapeDataString(baseRef)}...{Uri.EscapeDataString(head)}", ct);
         if (doc is null)
             return null;
         return doc.RootElement.GetProperty("commits").EnumerateArray()

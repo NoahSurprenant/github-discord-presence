@@ -29,12 +29,18 @@ builder.Services.AddSingleton(TimeProvider.System);
 var githubToken = builder.Configuration["GITHUB_TOKEN"];
 if (string.IsNullOrWhiteSpace(githubToken))
     throw new InvalidOperationException("GITHUB_TOKEN is not set");
-builder.Services.AddHttpClient<GitHubClient>(http => GitHubClient.Configure(http, githubToken));
+// One client for the pod's life: it keeps the ETag and the last timeline. Its connections are recycled every few
+// minutes, so a change of GitHub's addresses is picked up.
+builder.Services.AddSingleton(_ =>
+{
+    var http = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
+    GitHubClient.Configure(http, githubToken);
+    return new GitHubClient(http);
+});
 builder.Services.AddSingleton<CommitCounter>();
 
-builder.Services.AddHttpClient(nameof(DiscordAuth));
 builder.Services.AddSingleton(sp => new DiscordAuth(
-    sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(DiscordAuth)),
+    new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }),
     ApplicationId(sp),
     sp.GetRequiredService<TimeProvider>(),
     sp.GetRequiredService<ILogger<DiscordAuth>>()));
@@ -42,6 +48,17 @@ builder.Services.AddSingleton(sp => new DiscordSession(
     ApplicationId(sp),
     sp.GetRequiredService<ILogger<DiscordSession>>(),
     sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<IPresenceDisplay>(sp => sp.GetRequiredService<DiscordSession>());
+builder.Services.AddSingleton(sp => new TokenStore(sp.GetRequiredService<IOptions<PresenceOptions>>().Value.DataDirectory));
+builder.Services.AddSingleton(sp => new PresenceLoop(
+    sp.GetRequiredService<IOptions<PresenceOptions>>().Value,
+    sp.GetRequiredService<GitHubClient>(),
+    sp.GetRequiredService<CommitCounter>(),
+    sp.GetRequiredService<DiscordAuth>(),
+    sp.GetRequiredService<TokenStore>(),
+    sp.GetRequiredService<IPresenceDisplay>(),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<PresenceLoop>>()));
 builder.Services.AddHostedService<Worker>();
 
 await builder.Build().RunAsync();

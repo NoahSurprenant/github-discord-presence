@@ -1,4 +1,7 @@
-{{- $appId := required "applicationId is required (the Discord application's ID)" .Values.applicationId | toString -}}
+{{- $appId := required "applicationId is required (the Discord application's ID)" .Values.applicationId -}}
+{{- if not (kindIs "string" $appId) }}{{ fail "applicationId must be a quoted string (a Discord ID is too long for a YAML number)" }}{{ end -}}
+{{- $rotation := int .Values.rotationSeconds -}}
+{{- if lt $rotation 5 }}{{ fail "rotationSeconds must be at least 5" }}{{ end -}}
 {{- $secret := required "github.existingSecret is required (a Secret with the GitHub token)" .Values.github.existingSecret -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -45,7 +48,7 @@ spec:
             - name: Presence__DataDirectory
               value: /data
             - name: Presence__Rotation
-              value: {{ printf "00:%02d:%02d" (div (int .Values.rotationSeconds) 60) (mod (int .Values.rotationSeconds) 60) | quote }}
+              value: {{ printf "%02d:%02d:%02d" (div $rotation 3600) (div (mod $rotation 3600) 60) (mod $rotation 60) | quote }}
             {{- with .Values.privateImageUrl }}
             - name: Presence__PrivateImageUrl
               value: {{ . | quote }}

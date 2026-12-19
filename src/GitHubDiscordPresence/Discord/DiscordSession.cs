@@ -11,7 +11,7 @@ namespace GitHubDiscordPresence.Discord;
 /// <c>Discord_RunCallbacks</c>, so everything that touches it happens on this class's own thread; the public methods
 /// only queue work for it.
 /// </summary>
-public sealed unsafe class DiscordSession : IDisposable
+public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
 {
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(30);
 
