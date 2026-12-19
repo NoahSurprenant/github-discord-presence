@@ -76,6 +76,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The image carries Discord's SDK, which Discord's Developer Terms (2(b)) don't let us redistribute: the package
+      # must stay private. GitHub gives a new package the repository's visibility (it was created public once), and
+      # only its settings page can change it. An anonymous registry read answers 200 for a public package, 403 for a
+      # private one; push nothing to a public one.
+      - name: Refuse to push to a public package
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          repo="${IMAGE#ghcr.io/}"
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r '.token // empty' || true)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/tags/list")
+          if [ "$code" = 200 ]; then
+            echo "::error::$IMAGE is public. Make it private (package settings, Danger Zone) before publishing: it carries Discord's SDK"
+            exit 1
+          fi
+          echo "$IMAGE is not publicly readable ($code)"
+
       - name: Push the commit's tag
         id: push
         if: github.event_name != 'pull_request'
