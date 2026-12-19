@@ -52,6 +52,8 @@ public class DiscordAuthTests
 
         var signIn = auth.SignInAsync(default);
         // The pod reads not ready while this file exists, which is what alerts the owner.
+        for (var i = 0; i < 200 && !File.Exists(marker); i++)
+            await Task.Delay(10);
         Assert.True(File.Exists(marker));
         Assert.Contains("https://discord.com/activate?user_code=ABCD1234", File.ReadAllText(marker));
         while (!signIn.IsCompleted)

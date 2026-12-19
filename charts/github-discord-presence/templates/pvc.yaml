@@ -5,8 +5,10 @@ metadata:
   labels:
     {{- include "presence.labels" . | nindent 4 }}
   annotations:
-    # The Discord sign-in is on it: keep it through an uninstall.
+    # The Discord sign-in is on it: keep it through an uninstall. Helm reads the first; Argo CD renders with helm
+    # template and ignores it, so it needs its own.
     helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Delete=false
 spec:
   accessModes: [ReadWriteOnce]
   {{- with .Values.persistence.storageClassName }}
