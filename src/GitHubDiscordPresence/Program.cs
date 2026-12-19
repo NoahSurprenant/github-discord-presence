@@ -40,11 +40,20 @@ builder.Services.AddSingleton(_ =>
 builder.Services.AddSingleton<CommitCounter>();
 builder.Services.AddSingleton<PrivateRepoActivity>();
 
-builder.Services.AddSingleton(sp => new DiscordAuth(
-    new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }),
-    ApplicationId(sp),
-    sp.GetRequiredService<TimeProvider>(),
-    sp.GetRequiredService<ILogger<DiscordAuth>>()));
+builder.Services.AddSingleton(sp =>
+{
+    var marker = sp.GetRequiredService<IOptions<PresenceOptions>>().Value.SignInMarker;
+    if (string.IsNullOrEmpty(marker))
+        marker = null;
+    else
+        File.Delete(marker); // a restart mid-sign-in left it: nothing waits yet
+    return new DiscordAuth(
+        new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }),
+        ApplicationId(sp),
+        sp.GetRequiredService<TimeProvider>(),
+        sp.GetRequiredService<ILogger<DiscordAuth>>(),
+        marker);
+});
 builder.Services.AddSingleton(sp => new DiscordSession(
     ApplicationId(sp),
     sp.GetRequiredService<ILogger<DiscordSession>>(),

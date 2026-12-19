@@ -39,6 +39,34 @@ public class DiscordAuthTests
     }
 
     [Fact]
+    public async Task Waiting_for_a_sign_in_leaves_a_marker_until_it_is_approved()
+    {
+        var marker = Path.Combine(Path.GetTempPath(), "presence-sign-in-" + Guid.NewGuid().ToString("N"));
+        var polls = 0;
+        var fake = new FakeHttp(r => r.RequestUri!.AbsolutePath.EndsWith("/device/authorize")
+            ? FakeHttp.Json("""{"device_code":"dev","user_code":"ABCD1234","verification_uri":"https://discord.com/activate","verification_uri_complete":"https://discord.com/activate?user_code=ABCD1234","expires_in":300,"interval":5}""")
+            : ++polls < 3
+                ? FakeHttp.Json("""{"error":"authorization_pending"}""", HttpStatusCode.BadRequest)
+                : FakeHttp.Json("""{"access_token":"at","refresh_token":"rt","expires_in":604800}"""));
+        var auth = new DiscordAuth(new HttpClient(fake), 1234, _time, NullLogger<DiscordAuth>.Instance, signInMarker: marker);
+
+        var signIn = auth.SignInAsync(default);
+        // The pod reads not ready while this file exists, which is what alerts the owner.
+        for (var i = 0; i < 200 && !File.Exists(marker); i++)
+            await Task.Delay(10);
+        Assert.True(File.Exists(marker));
+        Assert.Contains("https://discord.com/activate?user_code=ABCD1234", File.ReadAllText(marker));
+        while (!signIn.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(1);
+        }
+        await signIn;
+
+        Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
     public async Task A_passing_server_error_keeps_polling_the_same_code()
     {
         var polls = 0;

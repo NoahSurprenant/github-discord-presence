@@ -47,6 +47,8 @@ spec:
               value: {{ $appId | quote }}
             - name: Presence__DataDirectory
               value: /data
+            - name: Presence__SignInMarker
+              value: /tmp/discord-sign-in-needed
             - name: Presence__Rotation
               value: {{ printf "%02d:%02d:%02d" (div $rotation 3600) (div (mod $rotation 3600) 60) (mod $rotation 60) | quote }}
             {{- with .Values.privateImageUrl }}
@@ -61,6 +63,12 @@ spec:
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          # Not ready while a Discord sign-in waits for the owner's approval (the app writes the link to this file), so
+          # the cluster can alert on it instead of the link sitting in the log.
+          readinessProbe:
+            exec:
+              command: [/bin/sh, -c, test ! -e /tmp/discord-sign-in-needed]
+            periodSeconds: 30
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

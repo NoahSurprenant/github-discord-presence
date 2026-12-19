@@ -4,6 +4,6 @@ description: Shows a GitHub user's recent activity as their Discord Rich Presenc
 type: application
 # Bump on every chart change: CI publishes each new version (oci://ghcr.io/noahsurprenant/charts/github-discord-presence)
 # and tags it github-discord-presence-chart-<version>.
-version: 0.1.0
+version: 0.1.1
 appVersion: "latest"
 kubeVersion: ">=1.30.0-0"

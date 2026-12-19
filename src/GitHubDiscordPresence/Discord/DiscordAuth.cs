@@ -15,14 +15,31 @@ public sealed class SignInRequiredException(string message) : Exception(message)
 /// Signs the user in without a browser on this machine, by OAuth2's device flow, as consoles do: the user opens
 /// discord.com/activate on any device and enters the code logged here. The app must be a Public Client (no secret
 /// to keep). The presence scope is all it asks for.
+/// While a sign-in waits, <paramref name="signInMarker"/> (if given) holds the link, so a readiness probe can tell the
+/// cluster that the owner has something to approve.
 /// </summary>
-public sealed class DiscordAuth(HttpClient http, ulong applicationId, TimeProvider time, ILogger<DiscordAuth> logger)
+public sealed class DiscordAuth(
+    HttpClient http, ulong applicationId, TimeProvider time, ILogger<DiscordAuth> logger, string? signInMarker = null)
 {
     public const string ApiBase = "https://discord.com/api/v10/";
     public const string Scopes = "openid sdk.social_layer_presence";
 
     /// <summary>Asks for a device code, logs where to enter it, and waits for the user to approve it.</summary>
     public async Task<TokenSet> SignInAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await WaitForSignInAsync(ct);
+        }
+        finally
+        {
+            // Signed in, cancelled or failed: nothing is waiting any more.
+            if (signInMarker is not null)
+                File.Delete(signInMarker);
+        }
+    }
+
+    private async Task<TokenSet> WaitForSignInAsync(CancellationToken ct)
     {
         while (true)
         {
@@ -34,6 +51,8 @@ public sealed class DiscordAuth(HttpClient http, ulong applicationId, TimeProvid
             logger.LogWarning(
                 "Discord sign-in needed: open {Url} (or discord.com/activate and enter {Code}) within {Minutes} minutes",
                 code.VerificationUriComplete ?? code.VerificationUri, code.UserCode, code.ExpiresIn / 60);
+            if (signInMarker is not null)
+                File.WriteAllText(signInMarker, (code.VerificationUriComplete ?? code.VerificationUri) + "\n");
 
             var deadline = time.GetUtcNow().AddSeconds(code.ExpiresIn);
             var interval = TimeSpan.FromSeconds(Math.Max(code.Interval, 1));
