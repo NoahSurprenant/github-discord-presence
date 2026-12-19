@@ -39,6 +39,28 @@ public class DiscordAuthTests
     }
 
     [Fact]
+    public async Task A_passing_server_error_keeps_polling_the_same_code()
+    {
+        var polls = 0;
+        var fake = new FakeHttp(r => r.RequestUri!.AbsolutePath.EndsWith("/device/authorize")
+            ? FakeHttp.Json("""{"device_code":"dev","user_code":"ABCD1234","verification_uri":"https://discord.com/activate","expires_in":300,"interval":5}""")
+            : ++polls == 1
+                ? new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("<html>") }
+                : FakeHttp.Json("""{"access_token":"at","refresh_token":"rt","expires_in":604800}"""));
+
+        var signIn = Make(fake).SignInAsync(default);
+        while (!signIn.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(1);
+        }
+        await signIn;
+
+        // The user is typing the first code: no second one.
+        Assert.Single(fake.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("/device/authorize"));
+    }
+
+    [Fact]
     public async Task Refreshing_returns_the_new_tokens_and_their_expiry()
     {
         var fake = new FakeHttp(_ => FakeHttp.Json("""{"access_token":"at2","refresh_token":"rt2","expires_in":604800}"""));

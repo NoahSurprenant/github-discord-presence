@@ -51,6 +51,31 @@ tests:
       - failedTemplate:
           errorMessage: applicationId is required (the Discord application's ID)
 
+  - it: refuses an application ID that YAML read as a number (it would render as 1.2e+18)
+    template: templates/deployment.yaml
+    set:
+      applicationId: 1583945625915883662
+    asserts:
+      - failedTemplate:
+          errorMessage: applicationId must be a quoted string (a Discord ID is too long for a YAML number)
+
+  - it: renders long rotations with hours
+    template: templates/deployment.yaml
+    set:
+      rotationSeconds: 3725
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Presence__Rotation, value: "01:02:05" }
+
+  - it: refuses a rotation under 5 seconds
+    template: templates/deployment.yaml
+    set:
+      rotationSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: rotationSeconds must be at least 5
+
   - it: refuses to render without the GitHub token secret
     template: templates/deployment.yaml
     set:

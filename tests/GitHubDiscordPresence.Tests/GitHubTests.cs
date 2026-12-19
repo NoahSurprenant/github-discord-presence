@@ -55,6 +55,51 @@ public class GitHubTests
     }
 
     [Fact]
+    public async Task A_failed_later_page_does_not_leave_the_new_timeline_behind_a_304()
+    {
+        var fresh = Enumerable.Range(0, 100).Select(i => Events.Other($"n{i}", "me/tools", "2026-12-19T19:00:00Z")).ToArray();
+        var call = 0;
+        var (client, _) = Make(r =>
+        {
+            var page2 = r.RequestUri!.Query.Contains("page=2");
+            call++;
+            if (call == 1) // first poll: one old event
+                return WithETag(FakeHttp.Json(Events.Array(Events.Other("old", "me/tools", "2026-12-19T10:00:00Z"))), "\"v1\"");
+            if (call == 2) // second poll, page 1: the new timeline
+                return WithETag(FakeHttp.Json(Events.Array(fresh)), "\"v2\"");
+            if (call == 3) // second poll, page 2 fails
+                return new HttpResponseMessage(HttpStatusCode.BadGateway);
+            // third poll: GitHub answers 304 only to the ETag of what it last sent in full
+            if (!page2 && r.Headers.IfNoneMatch.Any(e => e.Tag == "\"v2\""))
+                return new HttpResponseMessage(HttpStatusCode.NotModified);
+            return page2 ? FakeHttp.Json("[]") : WithETag(FakeHttp.Json(Events.Array(fresh)), "\"v2\"");
+        });
+
+        await client.GetEventsAsync("me", Since, default);
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.GetEventsAsync("me", Since, default));
+        var third = await client.GetEventsAsync("me", Since, default);
+
+        Assert.Equal(100, third.Events.Count);
+    }
+
+    private static HttpResponseMessage WithETag(HttpResponseMessage r, string etag)
+    {
+        r.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(etag);
+        return r;
+    }
+
+    [Fact]
+    public async Task A_compare_is_not_cut_to_one_page()
+    {
+        var (client, fake) = Make(_ => FakeHttp.Json("""{"commits":[]}"""));
+
+        await client.CompareAsync("me/tools", "a", "b", default);
+
+        // per_page pages the compare's commits (at most 100 a page); without it the response lists up to 250.
+        Assert.DoesNotContain("per_page", fake.Requests[0].RequestUri!.Query);
+    }
+
+    [Fact]
     public async Task Only_the_users_own_commits_in_a_push_count()
     {
         var (client, fake) = Make(r => FakeHttp.Json("""

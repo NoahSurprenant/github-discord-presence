@@ -98,6 +98,18 @@ public class SummaryAndCardsTests
     }
 
     [Fact]
+    public void Repositories_count_only_where_your_commits_landed()
+    {
+        var events = Parse(
+            Events.Push("2", "me/tools", true, "2026-12-19T19:00:00Z", 20),
+            Events.Push("1", "other/merged-into", true, "2026-12-19T18:00:00Z", 10));
+        var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a"]), (10, [])), Now), Now);
+
+        Assert.Equal("1 commit · 1 repo · last 24h", cards[0].Details);
+        Assert.DoesNotContain(cards, c => c.Details.StartsWith("Most active"));
+    }
+
+    [Fact]
     public void A_quiet_day_shows_nothing()
     {
         var events = Parse(
