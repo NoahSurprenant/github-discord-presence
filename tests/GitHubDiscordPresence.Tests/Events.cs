@@ -21,7 +21,7 @@ internal static class Events
         {"id":"{{{id}}}","type":"PullRequestEvent","public":{{{(isPublic ? "true" : "false")}}},"created_at":"{{{at}}}",
          "actor":{"login":"me","avatar_url":"https://avatars.example/me"},
          "repo":{"name":"{{{repo}}}"},
-         "payload":{"action":"merged","number":{{{number}}},"pull_request":{"id":1,"number":{{{number}}},"url":"u","head":{},"base":{}}}}
+         "payload":{"action":"merged","number":{{{number}}},"pull_request":{"id":1,"number":{{{number}}},"url":"u","head":{},"base":{} } } }
         """;
 
     public static string Other(string id, string repo, string at) =>
