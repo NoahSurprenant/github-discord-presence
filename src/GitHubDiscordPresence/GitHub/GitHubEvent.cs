@@ -34,6 +34,29 @@ public sealed record GitHubEvent(
             type == "PullRequestEvent" ? PullRequestPayload.Parse(payload) : null);
     }
 
+    /// <summary>
+    /// One entry of GET /repos/{repo}/activity as a timeline event (always private here: it is only read for private
+    /// repositories). Pushes and new branches become pushes, merges become merged pull requests (the activity API
+    /// gives no number, which a private repository never shows anyway); other kinds are dropped. Ids are negated so
+    /// they can't meet a timeline push's id.
+    /// </summary>
+    public static GitHubEvent? FromRepoActivity(string repo, JsonElement a)
+    {
+        var id = a.GetProperty("id").GetInt64();
+        var at = a.GetProperty("timestamp").GetDateTimeOffset();
+        var reference = a.GetProperty("ref").GetString() ?? "";
+        var before = a.GetProperty("before").GetString() ?? "";
+        var after = a.GetProperty("after").GetString() ?? "";
+        return a.GetProperty("activity_type").GetString() switch
+        {
+            "push" or "force_push" or "branch_creation" =>
+                new GitHubEvent($"activity-{id}", "PushEvent", false, repo, at, null, new PushPayload(-id, reference, before, after), null),
+            "pr_merge" =>
+                new GitHubEvent($"activity-{id}", "PullRequestEvent", false, repo, at, null, null, new PullRequestPayload("merged", 0)),
+            _ => null,
+        };
+    }
+
     /// <summary>The repository's name without its owner: "Grif" for "PlayGrifball/Grif".</summary>
     public string RepoShortName => RepoName[(RepoName.IndexOf('/') + 1)..];
 }

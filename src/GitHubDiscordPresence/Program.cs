@@ -6,8 +6,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-// Configuration: Presence__ApplicationId (the Discord application), GITHUB_TOKEN (reads the user's events, private
-// ones included), and optionally Presence__DataDirectory, Presence__Rotation, Presence__PrivateImageUrl.
+// Configuration: Presence__ApplicationId (the Discord application), GITHUB_TOKEN (a classic token with repo, or a
+// fine-grained one: see the README), and optionally Presence__DataDirectory, Presence__Rotation, Presence__PrivateImageUrl.
 var builder = Host.CreateApplicationBuilder(args);
 
 if (args.Contains("--self-test"))
@@ -38,6 +38,7 @@ builder.Services.AddSingleton(_ =>
     return new GitHubClient(http);
 });
 builder.Services.AddSingleton<CommitCounter>();
+builder.Services.AddSingleton<PrivateRepoActivity>();
 
 builder.Services.AddSingleton(sp => new DiscordAuth(
     new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }),
@@ -52,8 +53,10 @@ builder.Services.AddSingleton<IPresenceDisplay>(sp => sp.GetRequiredService<Disc
 builder.Services.AddSingleton(sp => new TokenStore(sp.GetRequiredService<IOptions<PresenceOptions>>().Value.DataDirectory));
 builder.Services.AddSingleton(sp => new PresenceLoop(
     sp.GetRequiredService<IOptions<PresenceOptions>>().Value,
+    githubToken,
     sp.GetRequiredService<GitHubClient>(),
     sp.GetRequiredService<CommitCounter>(),
+    sp.GetRequiredService<PrivateRepoActivity>(),
     sp.GetRequiredService<DiscordAuth>(),
     sp.GetRequiredService<TokenStore>(),
     sp.GetRequiredService<IPresenceDisplay>(),

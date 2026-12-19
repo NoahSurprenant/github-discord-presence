@@ -25,11 +25,56 @@ public sealed class GitHubClient(HttpClient http)
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
     }
 
-    /// <summary>The token's own login: the account whose events are shown.</summary>
-    public async Task<string> GetLoginAsync(CancellationToken ct)
+    /// <summary>
+    /// The token's own login (the account whose activity is shown) and, for a classic token, its scopes (GitHub's
+    /// X-OAuth-Scopes; fine-grained tokens send none). A rejected token throws <see cref="TokenRejectedException"/>.
+    /// </summary>
+    public async Task<(string Login, IReadOnlySet<string>? Scopes)> GetUserAsync(CancellationToken ct)
     {
-        using var doc = await GetJsonAsync("user", ct) ?? throw new InvalidOperationException("GET /user returned nothing");
-        return doc.RootElement.GetProperty("login").GetString()!;
+        using var response = await http.GetAsync("user", ct);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new TokenRejectedException("GitHub rejected GITHUB_TOKEN (401): it is wrong, expired or revoked");
+        response.EnsureSuccessStatusCode();
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        IReadOnlySet<string>? scopes = response.Headers.TryGetValues("X-OAuth-Scopes", out var values)
+            ? string.Join(",", values).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet()
+            : null;
+        return (doc.RootElement.GetProperty("login").GetString()!, scopes);
+    }
+
+    /// <summary>The private repositories the token can see that its user owns.</summary>
+    public async Task<IReadOnlyList<string>> GetOwnPrivateReposAsync(CancellationToken ct)
+    {
+        var repos = new List<string>();
+        for (var page = 1; ; page++)
+        {
+            using var doc = await GetJsonAsync($"user/repos?visibility=private&affiliation=owner&per_page=100&page={page}", ct);
+            if (doc is null)
+                break;
+            var batch = doc.RootElement.EnumerateArray().Select(r => r.GetProperty("full_name").GetString()!).ToList();
+            repos.AddRange(batch);
+            if (batch.Count < 100)
+                break;
+        }
+        return repos;
+    }
+
+    /// <summary>
+    /// A private repository's pushes, new branches and merges by <paramref name="login"/> in the last day, from the
+    /// repository activity API, as the events the timeline would have had: what a fine-grained token's timeline
+    /// leaves out. Null if the repository can't be read.
+    /// </summary>
+    public async Task<IReadOnlyList<GitHubEvent>?> GetRepoActivityAsync(string repo, string login, CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync($"repos/{repo}/activity?actor={Uri.EscapeDataString(login)}&time_period=day&per_page=100", ct);
+        return doc?.RootElement.EnumerateArray().Select(a => GitHubEvent.FromRepoActivity(repo, a)).OfType<GitHubEvent>().ToList();
+    }
+
+    /// <summary>Whether the token can read <paramref name="repo"/>'s commits (Contents: read, for a fine-grained token).</summary>
+    public async Task<bool> CanReadCommitsAsync(string repo, CancellationToken ct)
+    {
+        using var response = await http.GetAsync($"repos/{repo}/commits?per_page=1", ct);
+        return response.IsSuccessStatusCode;
     }
 
     /// <summary>
@@ -100,21 +145,32 @@ public sealed class GitHubClient(HttpClient http)
     private static string? AuthorLogin(JsonElement commit) =>
         commit.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? a.GetProperty("login").GetString() : null;
 
-    /// <summary>The response's JSON, null for a 404 or 422 (gone, or never comparable). Other failures throw.</summary>
+    /// <summary>
+    /// The response's JSON, or null for a 404 or 422 (gone, or never comparable) and for a 403 that isn't the rate
+    /// limit (a fine-grained token without the permission). Other failures throw.
+    /// </summary>
     private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken ct)
     {
         using var response = await http.GetAsync(path, ct);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity)
             return null;
+        if (response.StatusCode == HttpStatusCode.Forbidden && !IsRateLimited(response))
+            return null;
         response.EnsureSuccessStatusCode();
         return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
     }
+
+    private static bool IsRateLimited(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.FirstOrDefault() == "0";
 
     private static TimeSpan? PollInterval(HttpResponseMessage response) =>
         response.Headers.TryGetValues("X-Poll-Interval", out var values) && int.TryParse(values.FirstOrDefault(), out var seconds)
             ? TimeSpan.FromSeconds(seconds)
             : null;
 }
+
+/// <summary>GitHub refused the token itself: a setup error, not an outage, so the service stops.</summary>
+public sealed class TokenRejectedException(string message) : Exception(message);
 
 /// <summary>The timeline, whether it changed since the last call, and how long GitHub asks clients to wait.</summary>
 public sealed record EventsPage(IReadOnlyList<GitHubEvent> Events, TimeSpan? PollInterval, bool Changed);

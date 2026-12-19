@@ -164,5 +164,46 @@ public class GitHubTests
         Assert.Single(result[10]);
     }
 
+    [Fact]
+    public async Task A_classic_tokens_scopes_are_read_from_its_header()
+    {
+        var (client, _) = Make(_ =>
+        {
+            var r = FakeHttp.Json("""{"login":"me"}""");
+            r.Headers.Add("X-OAuth-Scopes", "repo, read:user");
+            return r;
+        });
+
+        var (login, scopes) = await client.GetUserAsync(default);
+
+        Assert.Equal("me", login);
+        Assert.True(scopes!.SetEquals(["repo", "read:user"]));
+    }
+
+    [Fact]
+    public async Task A_fine_grained_token_has_no_scopes_header()
+    {
+        var (client, _) = Make(_ => FakeHttp.Json("""{"login":"me"}"""));
+
+        Assert.Null((await client.GetUserAsync(default)).Scopes);
+    }
+
+    [Fact]
+    public async Task A_missing_permission_counts_nothing_but_the_rate_limit_still_fails()
+    {
+        var limited = false;
+        var (client, _) = Make(_ =>
+        {
+            var r = new HttpResponseMessage(HttpStatusCode.Forbidden);
+            if (limited)
+                r.Headers.Add("X-RateLimit-Remaining", "0");
+            return r;
+        });
+
+        Assert.Null(await client.CompareAsync("me/secret", "a", "b", default));
+        limited = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CompareAsync("me/secret", "a", "b", default));
+    }
+
     private static GitHubEvent Parse(string json) => GitHubEvent.Parse(System.Text.Json.JsonDocument.Parse(json).RootElement);
 }

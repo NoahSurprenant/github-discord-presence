@@ -23,8 +23,10 @@ public interface IPresenceDisplay
 /// </summary>
 public sealed class PresenceLoop(
     PresenceOptions options,
+    string githubToken,
     GitHubClient github,
     CommitCounter commits,
+    PrivateRepoActivity privateRepos,
     DiscordAuth auth,
     TokenStore store,
     IPresenceDisplay display,
@@ -38,6 +40,7 @@ public sealed class PresenceLoop(
 
     private TokenSet? _tokens;
     private string? _login;
+    private TokenSetup? _setup;
     private PresenceComposer? _composer;
     private ActivitySummary? _summary;
     private DateTimeOffset _nextLogin = DateTimeOffset.MinValue;
@@ -109,14 +112,35 @@ public sealed class PresenceLoop(
             return;
         try
         {
-            _login = await github.GetLoginAsync(ct);
-            _composer = new PresenceComposer(_login, options.PrivateImageUrl);
-            logger.LogInformation("Showing GitHub activity of {Login}", _login);
+            var (login, scopes) = await github.GetUserAsync(ct);
+            _setup = TokenSetup.Evaluate(githubToken, scopes);
+            foreach (var warning in _setup.Warnings)
+                logger.LogWarning("{Warning}", warning);
+            _login = login;
+            _composer = new PresenceComposer(login, options.PrivateImageUrl);
+            logger.LogInformation(
+                "Showing GitHub activity of {Login} ({Kind} token; private activity from {Source})", login, _setup.Kind,
+                _setup.ReadPrivateRepoActivity ? "each private repository" : "the timeline");
         }
-        catch (Exception e) when (!ct.IsCancellationRequested)
+        // A rejected token is a setup error, not an outage: it stops the service with the reason.
+        catch (Exception e) when (e is not TokenRejectedException && !ct.IsCancellationRequested)
         {
             logger.LogWarning(e, "Reading the GitHub user failed; trying again in {Delay}", RetryAfterError);
             _nextLogin = now + RetryAfterError;
+        }
+    }
+
+    /// <summary>The private repositories' events; if they can't be read this time, none (the public ones still show).</summary>
+    private async Task<IReadOnlyList<GitHubEvent>> ReadPrivateRepoActivityAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await privateRepos.GetAsync(_login!, ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(e, "Reading the private repositories' activity failed; showing public activity this time");
+            return [];
         }
     }
 
@@ -126,9 +150,12 @@ public sealed class PresenceLoop(
         {
             var since = now - ActivitySummarizer.Window;
             var page = await github.GetEventsAsync(_login!, since, ct);
-            var pushes = page.Events.Where(e => e.Push is not null && e.CreatedAt > since);
+            IReadOnlyList<GitHubEvent> events = page.Events;
+            if (_setup!.ReadPrivateRepoActivity)
+                events = [.. events, .. await ReadPrivateRepoActivityAsync(ct)];
+            var pushes = events.Where(e => e.Push is not null && e.CreatedAt > since);
             var counted = await commits.CountAsync(pushes, _login!, ct);
-            _summary = ActivitySummarizer.Summarize(page.Events, counted, now);
+            _summary = ActivitySummarizer.Summarize(events, counted, now);
             var wait = page.PollInterval is { } p && p > options.MinimumPoll ? p : options.MinimumPoll;
             _nextPoll = now + wait;
         }

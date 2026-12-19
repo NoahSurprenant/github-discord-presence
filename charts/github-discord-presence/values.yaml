@@ -11,8 +11,9 @@ imagePullSecrets: []
 applicationId: ""
 
 github:
-  # A Secret holding a GitHub token that can read the user's events (classic: no scope needed for public events,
-  # `repo` to include private repositories, shown only as "a private repo"). Required.
+  # A Secret holding a GitHub token (required). Classic with the repo scope, or fine-grained with Contents and
+  # Metadata read on all your repositories: the README's "GitHub tokens" says what each needs and what the log warns.
+  # Private repositories show only as "a private repo".
   existingSecret: ""
   key: GITHUB_TOKEN
 
