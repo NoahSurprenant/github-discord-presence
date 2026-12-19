@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+.env
+TestResults/
+# The Discord Social SDK is not ours to publish: CI fetches it, and a local build puts it here.
+native/
+*.so
+*.zip

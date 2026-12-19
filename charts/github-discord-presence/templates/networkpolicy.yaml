@@ -1,0 +1,29 @@
+{{- if .Values.networkPolicy.enabled }}
+# Nothing comes in; out, only DNS and HTTPS to public addresses (GitHub's API and Discord).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "presence.fullname" . }}
+  labels:
+    {{- include "presence.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "presence.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        {{- toYaml .Values.networkPolicy.dns.to | nindent 8 }}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with .Values.networkPolicy.internetExcept }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      ports:
+        - { protocol: TCP, port: 443 }
+{{- end }}

@@ -1,0 +1,82 @@
+suite: github-discord-presence
+values:
+  - ../ci/default-values.yaml
+tests:
+  - it: runs one non-root pod from a read-only root, with the tokens on a volume
+    template: templates/deployment.yaml
+    asserts:
+      - equal: { path: spec.replicas, value: 1 }
+      - equal: { path: spec.strategy.type, value: Recreate }
+      - equal: { path: spec.template.spec.securityContext.runAsNonRoot, value: true }
+      - equal: { path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem, value: true }
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: false }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: data, mountPath: /data }
+      - equal:
+          path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+          value: RELEASE-NAME-github-discord-presence-data
+
+  - it: passes the application, rotation and GitHub token from the secret
+    template: templates/deployment.yaml
+    set:
+      rotationSeconds: 15
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Presence__ApplicationId, value: "1234567890" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: Presence__Rotation, value: "00:00:15" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GITHUB_TOKEN
+            valueFrom: { secretKeyRef: { name: presence-github, key: GITHUB_TOKEN } }
+
+  - it: pins an image digest
+    template: templates/deployment.yaml
+    set:
+      image.tag: latest@sha256:abc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/noahsurprenant/github-discord-presence:latest@sha256:abc
+
+  - it: refuses to render without the application or the token secret
+    template: templates/deployment.yaml
+    set:
+      applicationId: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: applicationId is required (the Discord application's ID)
+
+  - it: refuses to render without the GitHub token secret
+    template: templates/deployment.yaml
+    set:
+      github.existingSecret: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: github.existingSecret is required (a Secret with the GitHub token)
+
+  - it: keeps the volume through an uninstall
+    template: templates/pvc.yaml
+    asserts:
+      - equal: { path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep }
+
+  - it: lets out only DNS and HTTPS to public addresses, and nothing in
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: { path: spec.policyTypes, value: [Ingress, Egress] }
+      - notExists: { path: spec.ingress }
+      - equal: { path: spec.egress[1].ports, value: [{ protocol: TCP, port: 443 }] }
+      - contains:
+          path: spec.egress[1].to[0].ipBlock.except
+          content: 10.0.0.0/8
+
+  - it: can leave the NetworkPolicy out
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments: { count: 0 }

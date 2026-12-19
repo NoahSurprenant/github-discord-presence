@@ -1,0 +1,63 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver",
+    ":enableVulnerabilityAlerts"
+  ],
+  "schedule": [
+    "* 0-5 1 * *"
+  ],
+  "customManagers": [
+    {
+      "description": "The .NET images (FROM ...:<major>.0), looked up in .NET's release list",
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": ["(?<depName>mcr\\.microsoft\\.com/dotnet/(?:runtime|sdk)):(?<currentValue>\\d+\\.\\d+)(?:\\s|$)"],
+      "packageNameTemplate": "dotnet-runtime",
+      "datasourceTemplate": "dotnet-version",
+      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+)\\.\\d+$",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)$"
+    },
+    {
+      "description": "The projects' TargetFramework (net<major>.0), moved with the images in the .NET major PR",
+      "customType": "regex",
+      "managerFilePatterns": ["/\\.csproj$/", "/(^|/)Directory\\.Build\\.props$/"],
+      "matchStrings": ["<TargetFramework>net(?<currentValue>\\d+\\.\\d+)</TargetFramework>"],
+      "depNameTemplate": "TargetFramework",
+      "packageNameTemplate": "dotnet-runtime",
+      "datasourceTemplate": "dotnet-version",
+      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+)\\.\\d+$",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Minors and patches go into one PR",
+      "matchPackageNames": ["*"],
+      "groupName": "all dependencies",
+      "groupSlug": "all-dependencies"
+    },
+    {
+      "description": "Majors get a PR each",
+      "matchPackageNames": ["*"],
+      "matchUpdateTypes": ["major"],
+      "groupName": null,
+      "groupSlug": null
+    },
+    {
+      "description": ".NET majors get one PR, TargetFramework, packages and images with them",
+      "matchPackageNames": ["Microsoft.Extensions.**", "dotnet-sdk", "dotnet-runtime", "mcr.microsoft.com/dotnet/**"],
+      "matchUpdateTypes": ["major"],
+      "groupName": ".NET major",
+      "groupSlug": "dotnet"
+    },
+    {
+      "description": "The .NET images' versions come from the regex manager above; the docker manager only keeps digests current",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mcr.microsoft.com/dotnet/**"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "enabled": false
+    }
+  ]
+}

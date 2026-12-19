@@ -1,0 +1,111 @@
+name: Docker
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older runs; master runs always finish (master publishes).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/noahsurprenant/github-discord-presence
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # The SDK comes with a secret, which pull requests from forks don't get.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      packages: write
+      # Keyless signing with sigstore, outside pull requests.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Discord's SDK isn't ours to publish: a private repository keeps the Linux library, read with a deploy key.
+      - name: Fetch the Discord Social SDK
+        env:
+          SDK_DEPLOY_KEY: ${{ secrets.SDK_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          key=$(mktemp)
+          printf '%s\n' "$SDK_DEPLOY_KEY" > "$key"
+          chmod 600 "$key"
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --depth 1 -q git@github.com:NoahSurprenant/discord-social-sdk-linux.git sdk
+          rm -f "$key"
+          (cd sdk && sha256sum -c lib/SHA256SUMS)
+          mkdir -p native
+          cp sdk/lib/libdiscord_partner_sdk.so native/
+
+      # No layer cache: it would not make the image reproducible.
+      - name: Build
+        run: >-
+          docker build -t presence:ci --build-arg SOURCE_REVISION="$GITHUB_SHA"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+
+      # The SDK and every library it links against load, as the image's non-root user from a read-only root, as
+      # the chart runs it.
+      - name: Smoke test the image
+        run: |
+          set -euo pipefail
+          docker run --rm --read-only --tmpfs /tmp presence:ci --self-test
+          docker run --rm --entrypoint ldd presence:ci /app/libdiscord_partner_sdk.so | tee ldd.txt
+          ! grep -q "not found" ldd.txt
+          test "$(docker inspect -f '{{.Config.User}}' presence:ci)" != root
+
+      - name: Install cosign
+        if: github.event_name != 'pull_request'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+
+      - name: Log into ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the commit's tag
+        id: push
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          tag="sha-${GITHUB_SHA::7}"
+          docker tag presence:ci "$IMAGE:$tag"
+          docker push "$IMAGE:$tag" | tee push.txt
+          digest=$(awk '/digest:/ {print $3}' push.txt)
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # Sigstore keyless; the package is private, so the signature stays out of the public Rekor log unless --force.
+      - name: Sign the published image
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      # Only the signed image becomes :latest, which deployments that follow :latest pick up; the same image pushed
+      # under a second tag is the same digest, which the signature covers, and the check fails the job if not.
+      - name: Tag the signed image latest
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker tag presence:ci "$IMAGE:latest"
+          docker push "$IMAGE:latest" | tee latest.txt
+          latest=$(awk '/digest:/ {print $3}' latest.txt)
+          if [ "$latest" != "$DIGEST" ]; then
+            echo "::error::$IMAGE:latest is $latest, not the signed $DIGEST"
+            exit 1
+          fi
