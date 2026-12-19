@@ -73,7 +73,14 @@ anyway).
    `http://127.0.0.1/callback`. Under **Games → Social SDK → Getting Started**, submit the form to enable the SDK.
 2. **The SDK.** Discord's SDK is downloaded from the portal (**Social SDK → Downloads**, the C++ SDK) and isn't in
    this repository. The image build expects `native/libdiscord_partner_sdk.so` from the archive's
-   `discord_social_sdk/lib/release/`. The resulting image carries Discord's SDK: keep it private.
+   `discord_social_sdk/lib/release/`. The resulting image carries Discord's SDK: **keep the image private.** Discord's
+   [Developer Terms of Service](https://support-dev.discord.com/hc/en-us/articles/8562894815383-Discord-Developer-Terms-of-Service)
+   count SDKs as "APIs", license them only "to integrate with, develop, and operate your Application" (2(a)), and
+   forbid copying or redistributing them (2(b)); a public image would hand the SDK to anyone. GitHub gives a new
+   package its repository's visibility, so a package created from a public repository starts public: make it private
+   in the package's settings before the first publish (this repository's workflow refuses to push to a public one).
+   The same terms (2(d)) keep your application's ID and other credentials out of public repositories: pass them as
+   values or secrets.
 3. **GitHub token.** Either kind works; see [GitHub tokens](#github-tokens) above.
 4. **Run it.** The Helm chart (`charts/github-discord-presence`) runs one pod with a small volume for the tokens:
 
