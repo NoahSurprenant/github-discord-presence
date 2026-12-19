@@ -66,6 +66,12 @@ networkPolicy:
         podSelector:
           matchLabels:
             k8s-app: kube-dns
+  # The Social SDK pings Discord's voice servers on every connect to pick a region (Discord's voice ports, UDP), though
+  # presence never uses voice; blocked, each connect shows up as dropped packets.
+  discordVoice:
+    enabled: true
+    port: 19294
+    endPort: 19344
   # HTTPS out to GitHub and Discord. Their addresses change, so it's any public address; private ranges are left out.
   internetExcept:
     - 10.0.0.0/8
