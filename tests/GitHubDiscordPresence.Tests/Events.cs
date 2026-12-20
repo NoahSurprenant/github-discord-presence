@@ -22,7 +22,7 @@ internal static class Events
 
     /// <summary>One merged pull request in GET /search/issues.</summary>
     public static string SearchItemJson(string repo, int number, string? mergedAt) =>
-        $$$"""{"number":{{{number}}},"repository_url":"https://api.github.com/repos/{{{repo}}}","pull_request":{"merged_at":{{{(mergedAt is null ? "null" : $"\"{mergedAt}\"")}}}}}""";
+        $$$"""{"number":{{{number}}},"state":"{{{(mergedAt is null ? "open" : "closed")}}}","repository_url":"https://api.github.com/repos/{{{repo}}}","pull_request":{"merged_at":{{{(mergedAt is null ? "null" : $"\"{mergedAt}\"")}}}}}""";
 
     public static string Array(params string[] items) => "[" + string.Join(",", items) + "]";
 }
