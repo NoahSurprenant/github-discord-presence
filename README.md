@@ -20,6 +20,10 @@ Discord's timer counts from your latest push or merge, the same on every card, s
 The top line links to your GitHub profile and the bottom one to what it names (public only): the newest commit of the
 latest push, the most active repository, or the merged pull request. On public cards the first button opens the same thing. The server member list shows the top line instead of "Playing <app>".
 
+The small icon in the picture's corner is a language logo (public repositories only): on the commits and merges cards
+the language of that commit or pull request, by the lines its files changed (Markdown, YAML and the like don't count),
+else the repository's main language, which the most active card always shows. The logos are in `assets/icons`.
+
 **Links on Discord's phone app are one line off.** The app sets Discord's documented fields: `details_url` on the
 top line, `state_url` on the bottom. Discord's desktop app and website follow them. The phone app (seen on iPhone,
 December 2026) moves each link up a line: the app name opens the profile, the top line opens what the bottom line
