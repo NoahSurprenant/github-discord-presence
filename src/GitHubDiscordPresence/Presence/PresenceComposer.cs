@@ -48,7 +48,7 @@ public sealed class PresenceComposer(string login, string privateImageUrl)
             cards.Add(Card(totals, $"Pushed to {Name(push.Repo)} · {Ago(push.At, now)}", push.Repo));
         }
         if (summary.MostActive is { } top && summary.Repos > 1)
-            cards.Add(Card($"Most active: {Name(top.Repo)}", $"{Count(top.Commits, "commit")} in the last 24h", top.Repo));
+            cards.Add(Card($"Most active repo: {Name(top.Repo)}", $"{Count(top.Commits, "commit")} in the last 24h", top.Repo));
         if (summary.LatestMerge is { } merge)
         {
             var which = merge.Repo.IsPublic ? $"{merge.Repo.ShortName} #{merge.Number}" : Name(merge.Repo);
