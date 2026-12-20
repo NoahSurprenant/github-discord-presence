@@ -23,3 +23,62 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet test GitHubDiscordPresence.slnx
+
+  # Every card the presence can send, on made-up data, as a picture on the pull request: the app writes the page
+  # (--preview: the real card code, a mock of Discord's frame), headless Chromium screenshots it, and one comment
+  # links it, updated by each run (as NoahWebsite does its screenshots).
+  preview:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The comment linking the picture
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Write the preview page
+        run: dotnet run --project src/GitHubDiscordPresence -c Release -- --preview "$RUNNER_TEMP/preview.html"
+      - name: Screenshot it
+        run: |
+          set -euo pipefail
+          npx -y playwright@1.66.1 install --with-deps chromium
+          cat > "$RUNNER_TEMP/shot.mjs" <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch();
+          const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+          await page.goto('file://' + process.argv[2], { waitUntil: 'networkidle' });
+          await page.screenshot({ path: process.argv[3], fullPage: true });
+          await browser.close();
+          JS
+          cd "$RUNNER_TEMP" && npm init -y >/dev/null && npm i --silent playwright@1.66.1
+          node "$RUNNER_TEMP/shot.mjs" "$RUNNER_TEMP/preview.html" "$RUNNER_TEMP/preview.png"
+      - name: Upload the preview
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: presence-preview
+          path: |
+            ${{ runner.temp }}/preview.png
+            ${{ runner.temp }}/preview.html
+      - name: Link it on the pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          URL: ${{ steps.upload.outputs.artifact-url }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          marker='<!-- presence-preview -->'
+          body="$marker
+          ### Presence preview
+          Every card on made-up data, through the card code of ${HEAD::7}: [presence-preview]($URL) (picture and page)."
+          existing=$(gh api "repos/${{ github.repository }}/issues/$PR/comments" --paginate \
+            --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\")))][0].id // empty" | head -n1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$existing" -f body="$body" > /dev/null
+          else
+            gh pr comment "$PR" -R "${{ github.repository }}" --body "$body"
+          fi

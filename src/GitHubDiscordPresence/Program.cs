@@ -8,6 +8,15 @@ using Serilog;
 // Configuration: Presence__ApplicationId (the Discord application), GITHUB_TOKEN (a classic token with repo, or a
 // fine-grained one: see the README), optionally Presence__DataDirectory, Presence__Rotation, Presence__PrivateImageUrl,
 // and the standard OTEL_* variables for telemetry (README, "Telemetry").
+if (Array.IndexOf(args, "--preview") is var preview and >= 0)
+{
+    // The cards on made-up data as a page, for the pull request screenshots (CI); nothing is signed in to.
+    var path = preview + 1 < args.Length ? args[preview + 1] : "preview.html";
+    File.WriteAllText(path, GitHubDiscordPresence.Presence.PreviewPage.Render());
+    Console.WriteLine($"Wrote {path}");
+    return 0;
+}
+
 if (args.Contains("--self-test"))
 {
     // The image's smoke test: the SDK and the libraries it needs load, without signing in or connecting.
