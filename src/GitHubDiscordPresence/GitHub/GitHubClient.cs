@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GitHubDiscordPresence.GitHub;
 
@@ -9,14 +11,19 @@ namespace GitHubDiscordPresence.GitHub;
 /// timeline isn't used: GitHub adds push events to it hours late (36-43 hours on 2026-12-19, against 6 documented),
 /// so pushes come from each repository's activity and merges from search, both current.
 /// </summary>
-public sealed class GitHubClient(HttpClient http)
+public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger = null)
 {
+    private readonly ILogger _logger = logger ?? NullLogger<GitHubClient>.Instance;
+
+    /// <summary>The most a list or search returns in one page; a full page may mean more weren't read.</summary>
+    private const int PageSize = 100;
+
     public const string ApiBase = "https://api.github.com/";
 
     /// <summary>Repositories by last push, 100 a page: a day's work never reaches past this many.</summary>
     private const int MaxRepoPages = 5;
 
-    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl)?> _repoInfo = [];
+    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl)> _repoInfo = [];
 
     /// <summary>Applies the token and the headers GitHub asks API clients to send.</summary>
     public static void Configure(HttpClient http, string token)
@@ -79,7 +86,11 @@ public sealed class GitHubClient(HttpClient http)
     public async Task<IReadOnlyList<GitHubEvent>?> GetRepoActivityAsync(RecentRepo repo, string login, CancellationToken ct)
     {
         using var doc = await GetJsonAsync($"repos/{repo.FullName}/activity?actor={Uri.EscapeDataString(login)}&time_period=day&per_page=100", ct);
-        return doc?.RootElement.EnumerateArray().Select(a => GitHubEvent.FromRepoActivity(repo, a)).OfType<GitHubEvent>().ToList();
+        if (doc is null)
+            return null;
+        if (doc.RootElement.GetArrayLength() >= PageSize)
+            _logger.LogWarning("{Repo} has {Count} or more pushes by {Login} in a day; older ones aren't counted", repo.FullName, PageSize, login);
+        return doc.RootElement.EnumerateArray().Select(a => GitHubEvent.FromRepoActivity(repo, a)).OfType<GitHubEvent>().ToList();
     }
 
     /// <summary>
@@ -91,8 +102,11 @@ public sealed class GitHubClient(HttpClient http)
         var q = $"is:pr author:{login} is:merged merged:>={since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}";
         using var doc = await GetJsonAsync($"search/issues?q={Uri.EscapeDataString(q)}&sort=updated&order=desc&per_page=100", ct)
             ?? throw new HttpRequestException("search returned nothing");
+        var items = doc.RootElement.GetProperty("items");
+        if (items.GetArrayLength() >= PageSize)
+            _logger.LogWarning("{Count} or more pull requests merged in a day; older ones aren't counted", PageSize);
         var merged = new List<GitHubEvent>();
-        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+        foreach (var item in items.EnumerateArray())
         {
             if (!item.TryGetProperty("pull_request", out var pr) || pr.GetProperty("merged_at").ValueKind != JsonValueKind.String)
                 continue;
@@ -105,16 +119,18 @@ public sealed class GitHubClient(HttpClient http)
         return merged;
     }
 
-    /// <summary>A repository's visibility and owner's avatar, from the repository list or asked once.</summary>
+    /// <summary>
+    /// A repository's visibility and owner's avatar, from the repository list or asked once. A failed lookup (gone, no
+    /// access, or GitHub's secondary rate limit, which also answers 403) isn't remembered: it is asked again next time.
+    /// </summary>
     private async Task<(bool IsPrivate, string? AvatarUrl)?> RepoInfoAsync(string repo, CancellationToken ct)
     {
         if (_repoInfo.TryGetValue(repo, out var known))
             return known;
         using var doc = await GetJsonAsync($"repos/{repo}", ct);
-        var info = doc is null
-            ? ((bool, string?)?)null
-            : (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString());
-        return _repoInfo[repo] = info;
+        if (doc is null)
+            return null;
+        return _repoInfo[repo] = (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString());
     }
 
     /// <summary>Whether the token can read <paramref name="repo"/>'s commits (Contents: read, for a fine-grained token).</summary>

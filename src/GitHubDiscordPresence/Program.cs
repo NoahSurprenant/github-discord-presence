@@ -31,11 +31,11 @@ if (string.IsNullOrWhiteSpace(githubToken))
     throw new InvalidOperationException("GITHUB_TOKEN is not set");
 // One client for the pod's life: it keeps the ETag and the last timeline. Its connections are recycled every few
 // minutes, so a change of GitHub's addresses is picked up.
-builder.Services.AddSingleton(_ =>
+builder.Services.AddSingleton(sp =>
 {
     var http = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
     GitHubClient.Configure(http, githubToken);
-    return new GitHubClient(http);
+    return new GitHubClient(http, sp.GetRequiredService<ILogger<GitHubClient>>());
 });
 builder.Services.AddSingleton<CommitCounter>();
 builder.Services.AddSingleton<ActivitySource>();

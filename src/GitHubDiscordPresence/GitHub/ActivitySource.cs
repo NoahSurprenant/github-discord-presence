@@ -47,7 +47,11 @@ public sealed class ActivitySource(GitHubClient github, ILogger<ActivitySource> 
             "A fine-grained token covers only its owner's repositories: organizations' repositories and other people's are " +
             "read only where public (merged pull requests are found everywhere)");
         var privateRepo = recent.FirstOrDefault(r => r.IsPrivate);
-        if (privateRepo is not null && !await github.CanReadCommitsAsync(privateRepo.FullName, ct))
+        if (privateRepo is null)
+            logger.LogWarning(
+                "The fine-grained token sees none of your private repositories (or none had a push today): if it should, give " +
+                "it Repository access: All repositories, with Metadata and Contents read");
+        else if (!await github.CanReadCommitsAsync(privateRepo.FullName, ct))
             logger.LogWarning(
                 "The fine-grained token can't read commits (Contents: read is missing): private pushes show, but their " +
                 "commits aren't counted");
