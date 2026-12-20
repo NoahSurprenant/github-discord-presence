@@ -30,7 +30,7 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     /// <summary>Repositories by last push, 100 a page: a day's work never reaches past this many.</summary>
     private const int MaxRepoPages = 5;
 
-    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, DateTimeOffset Until)> _repoInfo = [];
+    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, string? Language, DateTimeOffset Until)> _repoInfo = [];
     private readonly Dictionary<string, DateTimeOffset> _unreadableUntil = [];
 
 
@@ -77,9 +77,10 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
                 r.GetProperty("full_name").GetString()!,
                 r.GetProperty("private").GetBoolean(),
                 r.GetProperty("owner").GetProperty("avatar_url").GetString(),
-                r.TryGetProperty("pushed_at", out var p) && p.ValueKind == JsonValueKind.String ? p.GetDateTimeOffset() : null)).ToList();
+                r.TryGetProperty("pushed_at", out var p) && p.ValueKind == JsonValueKind.String ? p.GetDateTimeOffset() : null,
+                Language(r))).ToList();
             foreach (var r in batch)
-                _repoInfo[r.FullName] = (r.IsPrivate, r.AvatarUrl, _time.GetUtcNow() + RepoInfoFor);
+                _repoInfo[r.FullName] = (r.IsPrivate, r.AvatarUrl, r.Language, _time.GetUtcNow() + RepoInfoFor);
             repos.AddRange(batch.Where(r => r.PushedAt >= since));
             if (batch.Count < 100 || batch[^1].PushedAt is not { } last || last < since)
                 break;
@@ -121,9 +122,9 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
                 continue;
             var repo = item.GetProperty("repository_url").GetString()!.Split("/repos/")[1];
             // A repository we can't read is treated as private: nothing of it is shown.
-            var info = await RepoInfoAsync(repo, ct) ?? (IsPrivate: true, AvatarUrl: (string?)null);
+            var info = await RepoInfoAsync(repo, ct) ?? (IsPrivate: true, AvatarUrl: (string?)null, Language: (string?)null);
             merged.Add(GitHubEvent.MergedPullRequest(repo, !info.IsPrivate, info.AvatarUrl,
-                item.GetProperty("number").GetInt32(), pr.GetProperty("merged_at").GetDateTimeOffset()));
+                item.GetProperty("number").GetInt32(), pr.GetProperty("merged_at").GetDateTimeOffset(), info.Language));
         }
         return merged;
     }
@@ -132,11 +133,11 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     /// A repository's visibility and owner's avatar, from the repository list or asked once. A failed lookup (gone, no
     /// access, or GitHub's secondary rate limit, which also answers 403) isn't remembered: it is asked again next time.
     /// </summary>
-    private async Task<(bool IsPrivate, string? AvatarUrl)?> RepoInfoAsync(string repo, CancellationToken ct)
+    private async Task<(bool IsPrivate, string? AvatarUrl, string? Language)?> RepoInfoAsync(string repo, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
         if (_repoInfo.TryGetValue(repo, out var known) && now < known.Until)
-            return (known.IsPrivate, known.AvatarUrl);
+            return (known.IsPrivate, known.AvatarUrl, known.Language);
         if (_unreadableUntil.TryGetValue(repo, out var until) && now < until)
             return null;
         using var response = await http.GetAsync($"repos/{repo}", ct);
@@ -148,11 +149,16 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
         if (!response.IsSuccessStatusCode)
             return null; // a passing failure (the secondary rate limit's 403): hidden this time, asked again next poll
         using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-        var info = (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString());
-        _repoInfo[repo] = (info.Item1, info.Item2, now + RepoInfoFor);
+        var info = (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString(),
+            Language(doc.RootElement));
+        _repoInfo[repo] = (info.Item1, info.Item2, info.Item3, now + RepoInfoFor);
         _unreadableUntil.Remove(repo);
         return info;
     }
+
+    /// <summary>A repository's main language as GitHub names it ("C#"), or null when it has none.</summary>
+    private static string? Language(JsonElement repo) =>
+        repo.TryGetProperty("language", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
 
     /// <summary>Whether the token can see any private repository at all (for the fine-grained setup check).</summary>
     public async Task<bool> SeesPrivateRepositoriesAsync(CancellationToken ct)

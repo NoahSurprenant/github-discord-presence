@@ -69,8 +69,8 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
     /// <summary>
     /// The cards for this summary, or none when there is nothing to show (the presence is then cleared). The first
     /// card is the main one: commit totals and the latest push. Every card links its top line to the user's profile and
-    /// its bottom line to what it names (public only). No small icon: a coloured dot by the name would read as
-    /// Discord's online/busy/away status.
+    /// its bottom line to what it names (public only). The small icon is the logo of the repository's main language
+    /// (public only).
     /// </summary>
     public IReadOnlyList<PresenceCard> Compose(ActivitySummary summary, DateTimeOffset now)
     {
@@ -136,8 +136,40 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
         {
             DetailsUrl = Profile,
             StateUrl = stateUrl,
+            SmallImageUrl = LanguageIcon(repo.Language) is { } icon ? _icons.Url(icon) : null,
+            SmallText = LanguageIcon(repo.Language) is null ? null : $"Mostly {repo.Language}",
         };
     }
+
+    /// <summary>
+    /// The icon for a repository's main language as GitHub names it, or null for one without an icon (or none: a
+    /// private repository's language isn't kept).
+    /// </summary>
+    public static string? LanguageIcon(string? language) => language switch
+    {
+        "C#" => "lang-csharp",
+        "TypeScript" => "lang-typescript",
+        "JavaScript" => "lang-javascript",
+        "Rust" => "lang-rust",
+        "Shell" => "lang-shell",
+        "Python" => "lang-python",
+        "Go" => "lang-go",
+        "C++" => "lang-cplusplus",
+        "C" => "lang-c",
+        "Java" => "lang-java",
+        "Kotlin" => "lang-kotlin",
+        "Swift" => "lang-swift",
+        "Ruby" => "lang-ruby",
+        "PHP" => "lang-php",
+        "Lua" => "lang-lua",
+        "PowerShell" => "lang-powershell",
+        "HTML" => "lang-html",
+        "CSS" => "lang-css",
+        "Dockerfile" => "lang-dockerfile",
+        "Dart" => "lang-dart",
+        "PLpgSQL" => "lang-plpgsql",
+        _ => null,
+    };
 
     private static string Name(RepoRef repo) => repo.IsPublic ? repo.ShortName! : "a private repo";
 

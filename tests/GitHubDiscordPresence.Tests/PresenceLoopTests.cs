@@ -74,7 +74,7 @@ public sealed class PresenceLoopTests : IDisposable
         var (loop, _, store) = Make(() => FakeHttp.Json("{}"), r => r.RequestUri!.AbsolutePath switch
         {
             "/user/repos" => FakeHttp.Json(Events.Array(
-                Events.RepoJson("me/homelab", true, "2026-12-19T19:59:00Z"),
+                Events.RepoJson("me/homelab", true, "2026-12-19T19:59:00Z", "Shell"),
                 Events.RepoJson("me/secret-project", true, "2026-12-19T19:58:00Z"),
                 Events.RepoJson("me/tools", false, "2026-12-19T19:55:00Z"))),
             // Image Updater's digest bump, pushed under the user's account: none of its commits are the user's.
@@ -83,7 +83,7 @@ public sealed class PresenceLoopTests : IDisposable
             "/repos/me/secret-project/activity" => FakeHttp.Json(Events.Array(Events.ActivityJson(20, "push", "2026-12-19T19:58:00Z", "s1", "s2"))),
             "/repos/me/secret-project/compare/s1...s2" => FakeHttp.Json("""{"commits":[{"sha":"x","author":{"login":"me"}},{"sha":"y","author":{"login":"me"}}]}"""),
             "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("someone/upstream", 7, "2026-12-19T19:00:00Z")) + "}"),
-            "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/someone"}}"""),
+            "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"language":"Rust","owner":{"avatar_url":"https://avatars.example/someone"}}"""),
             _ => null,
         });
         store.Save(new TokenSet("at", "rt", _time.GetUtcNow().AddDays(7)));
@@ -99,6 +99,9 @@ public sealed class PresenceLoopTests : IDisposable
         Assert.Equal("3 commits · 2 repos · last 24h", shown[0].Details);
         Assert.Equal("Pushed to a private repo", shown[0].State); // not homelab's bot push at 19:59
         Assert.Contains(shown, c => c.Details == "1 pull request merged · last 24h" && c.State == "Merged: upstream #7");
+        // The merged pull request's repository is Rust; the private repository's language isn't shown
+        Assert.Contains(shown, c => c.State == "Merged: upstream #7" && c.SmallText == "Mostly Rust" && c.SmallImageUrl!.EndsWith("/lang-rust.png"));
+        Assert.Null(shown[0].SmallImageUrl);
     }
 
     [Fact]

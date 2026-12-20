@@ -29,7 +29,7 @@ public static class PreviewPage
             var visibility = isPublic ? "public repo" : "private repo";
             var events = new List<GitHubEvent>
             {
-                GitHubEvent.MergedPullRequest("github/docs", isPublic, GitHubOrgAvatar, 815, Now.AddMinutes(-5)),
+                GitHubEvent.MergedPullRequest("github/docs", isPublic, GitHubOrgAvatar, 815, Now.AddMinutes(-5), "JavaScript"),
                 Push(1, "octocat/hello-world", isPublic, Now.AddMinutes(-12)),
                 Push(2, "octocat/spoon-knife", true, Now.AddHours(-3)),
             };
@@ -48,7 +48,7 @@ public static class PreviewPage
 
     private static GitHubEvent Push(long id, string repo, bool isPublic, DateTimeOffset at) =>
         new($"push-{id}", GitHubEvent.PushType, isPublic, repo, at, OctocatAvatar,
-            new PushPayload(id, "refs/heads/main", "aaa", id == 1 ? "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d" : "d0dd1f61b33d64e29d8bc1372a94ef6a2fee76a9"), null);
+            new PushPayload(id, "refs/heads/main", "aaa", id == 1 ? "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d" : "d0dd1f61b33d64e29d8bc1372a94ef6a2fee76a9"), null) { Language = id == 1 ? "C#" : "HTML" };
 
     /// <summary>The page; <paramref name="icons"/> points the small icons at a checkout (CI) instead of master.</summary>
     public static string Render(PresenceIcons? icons = null)

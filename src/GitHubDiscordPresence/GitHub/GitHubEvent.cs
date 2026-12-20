@@ -16,6 +16,9 @@ public sealed record GitHubEvent(
     PushPayload? Push,
     PullRequestPayload? PullRequest)
 {
+    /// <summary>GitHub's main language of the repository ("C#"), if known.</summary>
+    public string? Language { get; init; }
+
     public const string PushType = "PushEvent";
     public const string PullRequestType = "PullRequestEvent";
 
@@ -38,12 +41,13 @@ public sealed record GitHubEvent(
             repo.AvatarUrl,
             new PushPayload(id, a.GetProperty("ref").GetString() ?? "", a.GetProperty("before").GetString() ?? "",
                 a.GetProperty("after").GetString() ?? ""),
-            null);
+            null) { Language = repo.Language };
     }
 
     /// <summary>A merged pull request found by search, in <paramref name="repo"/>.</summary>
-    public static GitHubEvent MergedPullRequest(string repo, bool isPublic, string? avatarUrl, int number, DateTimeOffset mergedAt) =>
-        new($"pr-{repo}#{number}", PullRequestType, isPublic, repo, mergedAt, avatarUrl, null, new PullRequestPayload("merged", number));
+    public static GitHubEvent MergedPullRequest(string repo, bool isPublic, string? avatarUrl, int number, DateTimeOffset mergedAt,
+        string? language = null) =>
+        new($"pr-{repo}#{number}", PullRequestType, isPublic, repo, mergedAt, avatarUrl, null, new PullRequestPayload("merged", number)) { Language = language };
 
     /// <summary>The repository's name without its owner: "Grif" for "PlayGrifball/Grif".</summary>
     public string RepoShortName => RepoName[(RepoName.IndexOf('/') + 1)..];
@@ -64,4 +68,5 @@ public sealed record PullRequestPayload(string Action, int Number)
 }
 
 /// <summary>A repository the user can push to, with when anyone last pushed to it.</summary>
-public sealed record RecentRepo(string FullName, bool IsPrivate, string? AvatarUrl, DateTimeOffset? PushedAt);
+/// <summary>A repository from the list; Language is GitHub's main language for it ("C#"), if it has one.</summary>
+public sealed record RecentRepo(string FullName, bool IsPrivate, string? AvatarUrl, DateTimeOffset? PushedAt, string? Language = null);
