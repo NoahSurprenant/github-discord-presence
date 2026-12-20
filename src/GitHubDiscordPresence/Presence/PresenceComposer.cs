@@ -67,13 +67,15 @@ public sealed class PresenceComposer(string login, string privateImageUrl)
             cards.Add(Card(totals, $"Pushed to {Name(push.Repo)}", push.Repo, since, RepoUrl(push.Repo)));
         }
         if (summary.MostActive is { } top && summary.Repos > 1)
-            cards.Add(Card($"Most active repo: {Name(top.Repo)}", $"{Count(top.Commits, "commit")} in the last 24h", top.Repo, since, RepoUrl(top.Repo)));
+            // Like the other cards: the 24-hour count on top, the repository it's about below (where its link is).
+            cards.Add(Card($"{top.Commits} of {Count(summary.Commits, "commit")} · last 24h", $"Most active repo: {Name(top.Repo)}",
+                top.Repo, since, RepoUrl(top.Repo)));
         if (summary.LatestMerge is { } merge)
         {
             var which = merge.Repo.IsPublic ? $"{merge.Repo.ShortName} #{merge.Number}" : Name(merge.Repo);
             cards.Add(Card(
                 $"{Count(summary.MergedPullRequests, "pull request")} merged · last 24h",
-                $"Latest: {which}",
+                $"Merged: {which}",
                 merge.Repo,
                 since,
                 PullUrl(merge),

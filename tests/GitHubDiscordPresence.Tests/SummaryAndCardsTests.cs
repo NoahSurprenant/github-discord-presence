@@ -60,8 +60,8 @@ public class SummaryAndCardsTests
 
         Assert.Equal(3, cards.Count);
         Assert.Equal("Pushed to a private repo", cards[0].State);
-        Assert.Equal("Most active repo: a private repo", cards[1].Details);
-        Assert.Equal("Latest: a private repo", cards[2].State);
+        Assert.Equal("Most active repo: a private repo", cards[1].State);
+        Assert.Equal("Merged: a private repo", cards[2].State);
         var everything = string.Join("|", cards.Select(c =>
             c.Details + "|" + c.State + "|" + c.LargeImageUrl + "|" + c.LargeText + "|" + string.Join("|", c.Buttons.Select(b => b.Label + " " + b.Url))));
         Assert.DoesNotContain("secret", everything, StringComparison.OrdinalIgnoreCase);
@@ -83,7 +83,7 @@ public class SummaryAndCardsTests
         Assert.Equal(2, cards.Count);
         Assert.Equal("1 commit · 1 repo · last 24h", cards[0].Details);
         Assert.Equal("2 pull requests merged · last 24h", cards[1].Details);
-        Assert.Equal("Latest: Grif #812", cards[1].State);
+        Assert.Equal("Merged: Grif #812", cards[1].State);
     }
 
     [Fact]
@@ -117,19 +117,20 @@ public class SummaryAndCardsTests
         var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a"]), (10, [])), Now), Now);
 
         Assert.Equal("1 commit · 1 repo · last 24h", cards[0].Details);
-        Assert.DoesNotContain(cards, c => c.Details.StartsWith("Most active"));
+        Assert.DoesNotContain(cards, c => c.State.StartsWith("Most active"));
     }
 
     [Fact]
-    public void The_most_active_card_says_it_is_a_repository()
+    public void The_most_active_card_counts_on_top_and_names_the_repository_below_like_the_others()
     {
         var events = Parse(
             Events.Push("2", "me/pspsps", true, "2026-12-19T19:00:00Z", 20),
             Events.Push("1", "me/tools", true, "2026-12-19T18:00:00Z", 10));
         var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a", "b"]), (10, ["c"])), Now), Now);
 
-        Assert.Equal("Most active repo: pspsps", cards[1].Details);
-        Assert.Equal("2 commits in the last 24h", cards[1].State);
+        Assert.Equal("2 of 3 commits · last 24h", cards[1].Details);
+        Assert.Equal("Most active repo: pspsps", cards[1].State);
+        Assert.Equal("https://github.com/me/pspsps", cards[1].StateUrl);
     }
 
     [Fact]
