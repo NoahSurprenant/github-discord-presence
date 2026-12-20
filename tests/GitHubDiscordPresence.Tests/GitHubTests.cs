@@ -28,7 +28,7 @@ public class GitHubTests
             Events.RepoJson("me/old", true, "2026-12-01T09:00:00Z"),
             Events.RepoJson("me/empty", true, null),
         };
-        var (client, fake) = Make(r => FakeHttp.Json(Events.Array(r.RequestUri!.Query.Contains("page=1") ? page1 : page2)));
+        var (client, fake) = Make(r => FakeHttp.Json(Events.Array(r.RequestUri!.Query.EndsWith("&page=1") ? page1 : page2)));
 
         var repos = await client.GetRecentReposAsync(Since, default);
 
