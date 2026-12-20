@@ -162,8 +162,8 @@ public class CiAndLinksTests
     }
 
     [Theory]
-    [InlineData(CiState.Passing, "2705", "CI passing · GrifballWebApp #815")]
-    [InlineData(CiState.Failing, "274c", "CI failing · GrifballWebApp #815")]
+    [InlineData(CiState.Passing, "1f7e2", "CI passing · GrifballWebApp #815")]
+    [InlineData(CiState.Failing, "1f534", "CI failing · GrifballWebApp #815")]
     [InlineData(CiState.Running, "1f7e1", "CI running · GrifballWebApp #815")]
     public void Every_card_carries_the_ci_icon(CiState state, string emoji, string hover)
     {
