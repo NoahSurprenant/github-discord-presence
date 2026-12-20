@@ -74,7 +74,7 @@ public sealed class PresenceLoopTests : IDisposable
         var (loop, _, store) = Make(() => FakeHttp.Json("{}"), r => r.RequestUri!.AbsolutePath switch
         {
             "/user/repos" => FakeHttp.Json(Events.Array(
-                Events.RepoJson("me/homelab", true, "2026-12-19T19:59:00Z"),
+                Events.RepoJson("me/homelab", true, "2026-12-19T19:59:00Z", "Shell"),
                 Events.RepoJson("me/secret-project", true, "2026-12-19T19:58:00Z"),
                 Events.RepoJson("me/tools", false, "2026-12-19T19:55:00Z"))),
             // Image Updater's digest bump, pushed under the user's account: none of its commits are the user's.
@@ -83,7 +83,9 @@ public sealed class PresenceLoopTests : IDisposable
             "/repos/me/secret-project/activity" => FakeHttp.Json(Events.Array(Events.ActivityJson(20, "push", "2026-12-19T19:58:00Z", "s1", "s2"))),
             "/repos/me/secret-project/compare/s1...s2" => FakeHttp.Json("""{"commits":[{"sha":"x","author":{"login":"me"}},{"sha":"y","author":{"login":"me"}}]}"""),
             "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("someone/upstream", 7, "2026-12-19T19:00:00Z")) + "}"),
-            "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/someone"}}"""),
+            "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"language":"Rust","owner":{"avatar_url":"https://avatars.example/someone"}}"""),
+            // The pull request changed TypeScript mostly, in a Rust repository
+            "/repos/someone/upstream/pulls/7/files" => FakeHttp.Json("""[{"filename":"web/app.ts","changes":40},{"filename":"src/lib.rs","changes":5},{"filename":"README.md","changes":90}]"""),
             _ => null,
         });
         store.Save(new TokenSet("at", "rt", _time.GetUtcNow().AddDays(7)));
@@ -99,6 +101,31 @@ public sealed class PresenceLoopTests : IDisposable
         Assert.Equal("3 commits · 2 repos · last 24h", shown[0].Details);
         Assert.Equal("Pushed to a private repo", shown[0].State); // not homelab's bot push at 19:59
         Assert.Contains(shown, c => c.Details == "1 pull request merged · last 24h" && c.State == "Merged: upstream #7");
+        // The merged pull request is mostly TypeScript (Markdown doesn't count); the private repository's language isn't shown
+        Assert.Contains(shown, c => c.State == "Merged: upstream #7" && c.SmallText == "Pull request: mostly TypeScript" && c.SmallImageUrl!.EndsWith("/lang-typescript.png"));
+        Assert.Null(shown[0].SmallImageUrl);
+    }
+
+    [Fact]
+    public async Task A_commit_whose_files_cant_be_read_isnt_asked_again_every_poll()
+    {
+        // The latest push's head commit ("bbb") answers 404: the card shows the repository's language, and the commit is
+        // asked again only after a while.
+        var (loop, http, store) = Make(() => FakeHttp.Json("{}"), r => r.RequestUri!.AbsolutePath == "/repos/me/tools/commits/bbb"
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+            : null);
+        store.Save(new TokenSet("at", "rt", _time.GetUtcNow().AddDays(7)));
+        await loop.SignInAsync(default);
+        int Asked() => http.Requests.Count(r => r.RequestUri!.AbsolutePath == "/repos/me/tools/commits/bbb");
+
+        await loop.TurnAsync(default);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await loop.TurnAsync(default);
+        Assert.Equal(1, Asked());
+
+        _time.Advance(TimeSpan.FromMinutes(11));
+        await loop.TurnAsync(default);
+        Assert.Equal(2, Asked());
     }
 
     [Fact]

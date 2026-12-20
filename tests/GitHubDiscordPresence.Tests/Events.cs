@@ -16,8 +16,8 @@ internal static class Events
         GitHubEvent.MergedPullRequest(repo, isPublic, $"https://avatars.example/{repo.Split('/')[0]}", number, DateTimeOffset.Parse(at));
 
     /// <summary>One repository in GET /user/repos.</summary>
-    public static string RepoJson(string fullName, bool isPrivate, string? pushedAt) =>
-        $$$"""{"full_name":"{{{fullName}}}","private":{{{(isPrivate ? "true" : "false")}}},"owner":{"avatar_url":"https://avatars.example/{{{fullName.Split('/')[0]}}}"},"pushed_at":{{{(pushedAt is null ? "null" : $"\"{pushedAt}\"")}}}}""";
+    public static string RepoJson(string fullName, bool isPrivate, string? pushedAt, string? language = null) =>
+        $$$"""{"full_name":"{{{fullName}}}","language":{{{(language is null ? "null" : $"\"{language}\"")}}},"private":{{{(isPrivate ? "true" : "false")}}},"owner":{"avatar_url":"https://avatars.example/{{{fullName.Split('/')[0]}}}"},"pushed_at":{{{(pushedAt is null ? "null" : $"\"{pushedAt}\"")}}}}""";
 
     /// <summary>One entry of GET /repos/{repo}/activity.</summary>
     public static string ActivityJson(long id, string kind, string at, string before = "aaa", string after = "bbb", string @ref = "refs/heads/main") =>

@@ -12,7 +12,9 @@ if (Array.IndexOf(args, "--preview") is var preview and >= 0)
 {
     // The cards on made-up data as a page, for the pull request screenshots (CI); nothing is signed in to.
     var path = preview + 1 < args.Length ? args[preview + 1] : "preview.html";
-    File.WriteAllText(path, GitHubDiscordPresence.Presence.PreviewPage.Render());
+    // An optional second argument: where the small icons are (CI passes the checkout's assets/icons/).
+    var icons = preview + 2 < args.Length ? new GitHubDiscordPresence.Presence.PresenceIcons(args[preview + 2]) : null;
+    File.WriteAllText(path, GitHubDiscordPresence.Presence.PreviewPage.Render(icons));
     Console.WriteLine($"Wrote {path}");
     return 0;
 }

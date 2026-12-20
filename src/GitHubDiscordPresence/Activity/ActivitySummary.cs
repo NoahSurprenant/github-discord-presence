@@ -6,13 +6,14 @@ namespace GitHubDiscordPresence.Activity;
 /// A repository as the presence may name it. A private repository's name, owner and link are never kept, so nothing
 /// built from a summary can show them.
 /// </summary>
-public sealed record RepoRef(string? ShortName, string? FullName, string? AvatarUrl)
+public sealed record RepoRef(string? ShortName, string? FullName, string? AvatarUrl, string? Language = null)
 {
     public static readonly RepoRef Private = new(null, null, null);
 
     public bool IsPublic => FullName is not null;
 
-    public static RepoRef Of(GitHubEvent e) => e.IsPublic ? new RepoRef(e.RepoShortName, e.RepoName, e.AvatarUrl) : Private;
+    // A private repository's language isn't kept either.
+    public static RepoRef Of(GitHubEvent e) => e.IsPublic ? new RepoRef(e.RepoShortName, e.RepoName, e.AvatarUrl, e.Language) : Private;
 }
 
 /// <summary>The latest push; Head is its newest commit (null for a private repository, which is never linked).</summary>

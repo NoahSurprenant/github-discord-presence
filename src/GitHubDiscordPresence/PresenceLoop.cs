@@ -44,6 +44,12 @@ public sealed class PresenceLoop(
     private TokenSetup? _setup;
     private PresenceComposer? _composer;
     private ActivitySummary? _summary;
+    private ChangeLanguages? _changes;
+    // A commit's or merged pull request's language never changes: each is read once ("repo@sha", "repo#n").
+    private readonly Dictionary<string, string?> _changeLanguage = [];
+    // One whose files couldn't be read (gone, no access) is asked again only after this.
+    private readonly Dictionary<string, DateTimeOffset> _unreadableChangeUntil = [];
+    public static readonly TimeSpan UnreadableChangeFor = TimeSpan.FromMinutes(15);
     private DateTimeOffset _nextLogin = DateTimeOffset.MinValue;
     private DateTimeOffset _nextPoll = DateTimeOffset.MinValue;
     private DateTimeOffset _nextRefresh = DateTimeOffset.MinValue;
@@ -74,7 +80,7 @@ public sealed class PresenceLoop(
             await PollAsync(now, ct);
 
         // Composed every turn from the last summary: the cards rotate between polls.
-        IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow());
+        IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow(), _changes);
         display.Show(cards.Count == 0 ? null : cards[_turn++ % cards.Count]);
     }
 
@@ -129,6 +135,49 @@ public sealed class PresenceLoop(
         }
     }
 
+    /// <summary>
+    /// The languages of the latest pushed commit and merged pull request, from their changed files (public repositories
+    /// only: a private one's commit and number aren't kept). One whose files can't be read is asked again after
+    /// <see cref="UnreadableChangeFor"/>; a failed call, next poll.
+    /// </summary>
+    private async Task<ChangeLanguages> ReadChangeLanguagesAsync(ActivitySummary summary, CancellationToken ct)
+    {
+        string? commit = null, pull = null;
+        if (summary.LatestPush is { Head: { } sha, Repo.FullName: { } repo })
+            commit = await LanguageOfAsync($"{repo}@{sha}", () => github.GetCommitFilesAsync(repo, sha, ct), ct);
+        if (summary.LatestMerge is { Repo.FullName: { } merged } merge)
+            pull = await LanguageOfAsync($"{merged}#{merge.Number}", () => github.GetPullRequestFilesAsync(merged, merge.Number, ct), ct);
+        return new ChangeLanguages(commit, pull);
+    }
+
+    private async Task<string?> LanguageOfAsync(string key, Func<Task<IReadOnlyList<ChangedFile>?>> files, CancellationToken ct)
+    {
+        if (_changeLanguage.TryGetValue(key, out var known))
+            return known;
+        var now = time.GetUtcNow();
+        if (_unreadableChangeUntil.TryGetValue(key, out var until) && now < until)
+            return null;
+        try
+        {
+            if (await files() is not { } read)
+            {
+                if (_unreadableChangeUntil.Count >= 100)
+                    _unreadableChangeUntil.Clear();
+                _unreadableChangeUntil[key] = now + UnreadableChangeFor;
+                return null;
+            }
+            _unreadableChangeUntil.Remove(key);
+            if (_changeLanguage.Count >= 100)
+                _changeLanguage.Clear();
+            return _changeLanguage[key] = ChangeLanguage.Of(read);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(e, "Reading the changed files of {Change} failed; its card shows the repository's language", key);
+            return null;
+        }
+    }
+
     private async Task PollAsync(DateTimeOffset now, CancellationToken ct)
     {
         // Each poll is a trace; its GitHub calls are HTTP client spans under it.
@@ -142,6 +191,7 @@ public sealed class PresenceLoop(
             _summary = ActivitySummarizer.Summarize(events, counted, now);
             _nextPoll = now + options.MinimumPoll;
             status?.PollSucceeded(_summary);
+            _changes = await ReadChangeLanguagesAsync(_summary, ct);
             trace?.SetTag("presence.pushes", _summary.Pushes);
             trace?.SetTag("presence.commits", _summary.Commits);
         }
