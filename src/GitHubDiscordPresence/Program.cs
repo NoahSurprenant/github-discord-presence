@@ -76,6 +76,14 @@ try
     // Only the health endpoints: no other HTTP surface.
     app.MapAppHealthChecks();
     await app.RunAsync();
+    // A worker that failed stops the host without throwing here (BackgroundService's StopHost): report it as the
+    // failure it is, so the pod exits non-zero with a Fatal line.
+    var worker = app.Services.GetServices<IHostedService>().OfType<Worker>().Single();
+    if (worker.ExecuteTask is { IsFaulted: true } failed)
+    {
+        Log.Fatal(failed.Exception!.GetBaseException(), "The presence worker stopped with an error");
+        return 1;
+    }
     return 0;
 }
 catch (Exception e)

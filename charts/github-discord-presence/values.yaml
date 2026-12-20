@@ -72,7 +72,8 @@ healthChecks:
 
 networkPolicy:
   enabled: true
-  # Where the OTLP collector is (telemetry.endpoint), as NetworkPolicy peers; empty: no rule.
+  # Where the OTLP collector is (telemetry.endpoint), as NetworkPolicy peers. Required with telemetry.endpoint (the chart
+  # refuses to render without it, since every export would be dropped).
   telemetryTo: []
   telemetryPorts: [4317, 4318]
   # Where DNS is; the default fits most clusters' kube-dns / CoreDNS.

@@ -1,4 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- if and .Values.telemetry.endpoint (not .Values.networkPolicy.telemetryTo) }}
+{{- fail "telemetry.endpoint is set but networkPolicy.telemetryTo is empty, so every export would be dropped; name the collector there" }}
+{{- end }}
 # Nothing comes in (the kubelet's health probes need no rule); out, only DNS, the OTLP collector when set, HTTPS to
 # public addresses (GitHub's API and Discord), and the SDK's UDP pings to Discord's voice servers.
 apiVersion: networking.k8s.io/v1

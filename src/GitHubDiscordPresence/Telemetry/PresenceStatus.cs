@@ -21,8 +21,9 @@ public sealed class PresenceStatus : IDisposable
     private volatile string? _signInLink;
     private volatile string _discordStatus = "Disconnected";
     private volatile bool _discordReady;
-    private DateTimeOffset? _lastPollOk;
-    private ActivitySummary? _summary;
+    // Read by the metrics exporter's and health checks' threads: the time as ticks (0 = never), written atomically.
+    private long _lastPollOkTicks;
+    private volatile ActivitySummary? _summary;
 
     public PresenceStatus(TimeProvider time)
     {
@@ -47,8 +48,8 @@ public sealed class PresenceStatus : IDisposable
     public string? SignInLink => _signInLink;
     public bool DiscordReady => _discordReady;
     public string DiscordStatus => _discordStatus;
-    public DateTimeOffset? LastPollOk => _lastPollOk;
-    public TimeSpan? LastPollAge => _lastPollOk is { } at ? _time.GetUtcNow() - at : null;
+    public DateTimeOffset? LastPollOk => Volatile.Read(ref _lastPollOkTicks) is var t and > 0 ? new DateTimeOffset(t, TimeSpan.Zero) : null;
+    public TimeSpan? LastPollAge => LastPollOk is { } at ? _time.GetUtcNow() - at : null;
 
     public void SignInWaiting(string link) => _signInLink = link;
 
@@ -63,7 +64,7 @@ public sealed class PresenceStatus : IDisposable
     public void PollSucceeded(ActivitySummary summary)
     {
         _summary = summary;
-        _lastPollOk = _time.GetUtcNow();
+        Volatile.Write(ref _lastPollOkTicks, _time.GetUtcNow().UtcTicks);
         _polls.Add(1, new KeyValuePair<string, object?>("result", "ok"));
     }
 
