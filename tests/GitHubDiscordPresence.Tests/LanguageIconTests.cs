@@ -86,3 +86,35 @@ public class ChangeLanguageTests
         Assert.Equal("Pull request: mostly Python", composer.Compose(summary, Now, new ChangeLanguages(null, "Python"))[2].SmallText);
     }
 }
+
+public class ChangedFilesTests
+{
+    private static (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer)
+    {
+        var fake = new FakeHttp(answer);
+        var http = new HttpClient(fake);
+        GitHubClient.Configure(http, "token");
+        return (new GitHubClient(http), fake);
+    }
+
+    [Fact]
+    public async Task A_merge_commits_files_dont_count_they_are_mostly_other_peoples()
+    {
+        var (client, _) = Make(_ => FakeHttp.Json("""{"sha":"m","parents":[{"sha":"p1"},{"sha":"p2"}],"files":[{"filename":"a.ts","changes":500}]}"""));
+
+        Assert.Empty((await client.GetCommitFilesAsync("me/r", "m", default))!);
+    }
+
+    [Fact]
+    public async Task A_big_pull_requests_files_are_read_past_the_first_page()
+    {
+        string Files(int n, string ext, int changes) => "[" + string.Join(",", Enumerable.Range(0, n).Select(i => "{\"filename\":\"f" + i + "." + ext + "\",\"changes\":" + changes + "}")) + "]";
+        var (client, http) = Make(r => FakeHttp.Json(r.RequestUri!.Query.EndsWith("&page=1") ? Files(100, "ts", 1) : Files(50, "cs", 3)));
+
+        var files = await client.GetPullRequestFilesAsync("me/r", 7, default);
+
+        Assert.Equal(150, files!.Count);
+        Assert.Equal("C#", ChangeLanguage.Of(files));
+        Assert.Equal(2, http.Requests.Count);
+    }
+}

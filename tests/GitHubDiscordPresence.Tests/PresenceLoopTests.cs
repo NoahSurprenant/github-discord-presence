@@ -107,6 +107,28 @@ public sealed class PresenceLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_commit_whose_files_cant_be_read_isnt_asked_again_every_poll()
+    {
+        // The latest push's head commit ("bbb") answers 404: the card shows the repository's language, and the commit is
+        // asked again only after a while.
+        var (loop, http, store) = Make(() => FakeHttp.Json("{}"), r => r.RequestUri!.AbsolutePath == "/repos/me/tools/commits/bbb"
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+            : null);
+        store.Save(new TokenSet("at", "rt", _time.GetUtcNow().AddDays(7)));
+        await loop.SignInAsync(default);
+        int Asked() => http.Requests.Count(r => r.RequestUri!.AbsolutePath == "/repos/me/tools/commits/bbb");
+
+        await loop.TurnAsync(default);
+        _time.Advance(TimeSpan.FromMinutes(5));
+        await loop.TurnAsync(default);
+        Assert.Equal(1, Asked());
+
+        _time.Advance(TimeSpan.FromMinutes(11));
+        await loop.TurnAsync(default);
+        Assert.Equal(2, Asked());
+    }
+
+    [Fact]
     public async Task A_rejected_token_stops_the_service()
     {
         var (loop, _, store) = Make(() => FakeHttp.Json("{}"), _ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
