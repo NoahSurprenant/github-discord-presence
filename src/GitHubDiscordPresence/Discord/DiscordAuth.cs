@@ -15,11 +15,11 @@ public sealed class SignInRequiredException(string message) : Exception(message)
 /// Signs the user in without a browser on this machine, by OAuth2's device flow, as consoles do: the user opens
 /// discord.com/activate on any device and enters the code logged here. The app must be a Public Client (no secret
 /// to keep). The presence scope is all it asks for.
-/// While a sign-in waits, <paramref name="signInMarker"/> (if given) holds the link, so a readiness probe can tell the
-/// cluster that the owner has something to approve.
+/// While a sign-in waits, <paramref name="status"/> (if given) knows, so the readiness check takes the pod out of ready
+/// and the cluster alerts the owner.
 /// </summary>
 public sealed class DiscordAuth(
-    HttpClient http, ulong applicationId, TimeProvider time, ILogger<DiscordAuth> logger, string? signInMarker = null)
+    HttpClient http, ulong applicationId, TimeProvider time, ILogger<DiscordAuth> logger, GitHubDiscordPresence.Telemetry.PresenceStatus? status = null)
 {
     public const string ApiBase = "https://discord.com/api/v10/";
     public const string Scopes = "openid sdk.social_layer_presence";
@@ -34,8 +34,7 @@ public sealed class DiscordAuth(
         finally
         {
             // Signed in, cancelled or failed: nothing is waiting any more.
-            if (signInMarker is not null)
-                File.Delete(signInMarker);
+            status?.SignInEnded();
         }
     }
 
@@ -51,8 +50,7 @@ public sealed class DiscordAuth(
             logger.LogWarning(
                 "Discord sign-in needed: open {Url} (or discord.com/activate and enter {Code}) within {Minutes} minutes",
                 code.VerificationUriComplete ?? code.VerificationUri, code.UserCode, code.ExpiresIn / 60);
-            if (signInMarker is not null)
-                File.WriteAllText(signInMarker, (code.VerificationUriComplete ?? code.VerificationUri) + "\n");
+            status?.SignInWaiting(code.VerificationUriComplete ?? code.VerificationUri);
 
             var deadline = time.GetUtcNow().AddSeconds(code.ExpiresIn);
             var interval = TimeSpan.FromSeconds(Math.Max(code.Interval, 1));

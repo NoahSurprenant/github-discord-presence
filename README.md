@@ -69,6 +69,22 @@ people's only where they are public. Merged pull requests are found everywhere e
   discord.com/activate on your phone and enter the code from the log). The tokens are kept on a volume and renewed
   before they expire, so you don't sign in again.
 
+## Telemetry
+
+Logs, metrics and traces go out over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (the chart's `telemetry.endpoint`),
+with `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` (`deployment.environment.name`) and `OTEL_EXPORTER_OTLP_PROTOCOL`
+(`grpc` or `http/protobuf`). Without an endpoint nothing is exported; logs always go to stdout as compact JSON.
+
+- **Logs:** Serilog, to the console and the OTLP sink, with each line's trace and span id.
+- **Traces:** each GitHub poll is a trace (`Poll GitHub`), its GitHub calls HTTP client spans under it.
+- **Metrics:** runtime, process, HTTP client and server, health checks, and the app's own (`GitHubDiscordPresence`
+  meter): `presence.discord.ready`, `presence.discord.sign_in_waiting`, `presence.github.polls` (by result),
+  `presence.github.last_poll_age`, and the last day's `commits`, `pushes`, `repos` and `merged_pull_requests`.
+- **Health:** port 8080. `/health/live` answers while the process runs; `/health/ready` fails while a Discord sign-in
+  waits for approval (so an alert on the pod not being ready tells you to approve it); `/health` also reports
+  Degraded when the Discord client isn't connected, GitHub hasn't been polled successfully for 10 minutes, or managed
+  memory passes `HealthChecks__MaxAllocatedMegabytes`. Responses are the status word only.
+
 ## Setting it up
 
 1. **Discord application.** In the [Developer Portal](https://discord.com/developers/applications), create an

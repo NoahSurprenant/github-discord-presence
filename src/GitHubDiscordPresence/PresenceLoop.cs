@@ -31,7 +31,8 @@ public sealed class PresenceLoop(
     TokenStore store,
     IPresenceDisplay display,
     TimeProvider time,
-    ILogger<PresenceLoop> logger)
+    ILogger<PresenceLoop> logger,
+    GitHubDiscordPresence.Telemetry.PresenceStatus? status = null)
 {
     /// <summary>Renew the access token when it has less than this left (it lasts 7 days).</summary>
     public static readonly TimeSpan RefreshAhead = TimeSpan.FromDays(1);
@@ -130,6 +131,8 @@ public sealed class PresenceLoop(
 
     private async Task PollAsync(DateTimeOffset now, CancellationToken ct)
     {
+        // Each poll is a trace; its GitHub calls are HTTP client spans under it.
+        using var trace = GitHubDiscordPresence.Telemetry.PresenceStatus.Source.StartActivity("Poll GitHub");
         try
         {
             var since = now - ActivitySummarizer.Window;
@@ -138,9 +141,14 @@ public sealed class PresenceLoop(
             var counted = await commits.CountAsync(pushes, _login!, ct);
             _summary = ActivitySummarizer.Summarize(events, counted, now);
             _nextPoll = now + options.MinimumPoll;
+            status?.PollSucceeded(_summary);
+            trace?.SetTag("presence.pushes", _summary.Pushes);
+            trace?.SetTag("presence.commits", _summary.Commits);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
+            status?.PollFailed();
+            trace?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, e.Message);
             logger.LogWarning(e, "Polling GitHub failed; keeping the last presence, trying again in {Delay}", RetryAfterError);
             _nextPoll = now + RetryAfterError;
         }

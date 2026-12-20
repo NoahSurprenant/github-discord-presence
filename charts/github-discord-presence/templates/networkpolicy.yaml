@@ -1,6 +1,9 @@
 {{- if .Values.networkPolicy.enabled }}
-# Nothing comes in; out, only DNS, HTTPS to public addresses (GitHub's API and Discord), and the SDK's UDP pings to
-# Discord's voice servers.
+{{- if and .Values.telemetry.endpoint (not .Values.networkPolicy.telemetryTo) }}
+{{- fail "telemetry.endpoint is set but networkPolicy.telemetryTo is empty, so every export would be dropped; name the collector there" }}
+{{- end }}
+# Nothing comes in (the kubelet's health probes need no rule); out, only DNS, the OTLP collector when set, HTTPS to
+# public addresses (GitHub's API and Discord), and the SDK's UDP pings to Discord's voice servers.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -18,6 +21,15 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
+    {{- with .Values.networkPolicy.telemetryTo }}
+    # The OTLP collector (telemetry.endpoint).
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        {{- range $.Values.networkPolicy.telemetryPorts }}
+        - { protocol: TCP, port: {{ . }} }
+        {{- end }}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

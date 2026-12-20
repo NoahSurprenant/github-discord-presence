@@ -13,7 +13,7 @@
       "description": "The .NET images (FROM ...:<major>.0), looked up in .NET's release list",
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)Dockerfile$/"],
-      "matchStrings": ["(?<depName>mcr\\.microsoft\\.com/dotnet/(?:runtime|sdk)):(?<currentValue>\\d+\\.\\d+)(?:\\s|$)"],
+      "matchStrings": ["(?<depName>mcr\\.microsoft\\.com/dotnet/(?:aspnet|runtime|sdk)):(?<currentValue>\\d+\\.\\d+)(?:\\s|$)"],
       "packageNameTemplate": "dotnet-runtime",
       "datasourceTemplate": "dotnet-version",
       "extractVersionTemplate": "^(?<version>\\d+\\.\\d+)\\.\\d+$",

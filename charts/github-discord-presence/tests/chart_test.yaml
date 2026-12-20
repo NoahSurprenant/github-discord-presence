@@ -90,15 +90,63 @@ tests:
       - equal: { path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep }
       - equal: { path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: Delete=false }
 
-  - it: reads not ready while a Discord sign-in waits for approval
+  - it: probes the health endpoints; ready fails while a Discord sign-in waits for approval
     template: templates/deployment.yaml
     asserts:
-      - equal:
-          path: "spec.template.spec.containers[0].readinessProbe.exec.command"
-          value: [/bin/sh, -c, test ! -e /tmp/discord-sign-in-needed]
-      - contains:
+      - equal: { path: "spec.template.spec.containers[0].readinessProbe.httpGet.path", value: /health/ready }
+      - equal: { path: "spec.template.spec.containers[0].livenessProbe.httpGet.path", value: /health/live }
+      - equal: { path: "spec.template.spec.containers[0].startupProbe.httpGet.path", value: /health/live }
+      - equal: { path: "spec.template.spec.containers[0].ports[0].containerPort", value: 8080 }
+      - notContains:
           path: spec.template.spec.containers[0].env
           content: { name: Presence__SignInMarker, value: /tmp/discord-sign-in-needed }
+
+  - it: exports telemetry only when an endpoint is set
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_SERVICE_NAME, value: github-discord-presence }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_RESOURCE_ATTRIBUTES, value: deployment.environment.name=prod }
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: grpc }
+
+  - it: sets the OTLP endpoint and protocol
+    template: templates/deployment.yaml
+    set:
+      telemetry.endpoint: http://otel-collector.opentelemetry.svc.cluster.local:4317
+      networkPolicy.telemetryTo: [{ namespaceSelector: {} }]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.opentelemetry.svc.cluster.local:4317" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: grpc }
+
+  - it: refuses an endpoint the NetworkPolicy would block
+    template: templates/networkpolicy.yaml
+    set:
+      telemetry.endpoint: http://otel-collector.opentelemetry.svc.cluster.local:4317
+    asserts:
+      - failedTemplate:
+          errorMessage: telemetry.endpoint is set but networkPolicy.telemetryTo is empty, so every export would be dropped; name the collector there
+
+  - it: lets out to the collector when it is named
+    template: templates/networkpolicy.yaml
+    set:
+      networkPolicy.telemetryTo:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: opentelemetry } }
+    asserts:
+      - equal:
+          path: "spec.egress[1].ports"
+          value: [{ protocol: TCP, port: 4317 }, { protocol: TCP, port: 4318 }]
+      - equal:
+          path: "spec.egress[1].to[0].namespaceSelector.matchLabels"
+          value: { kubernetes.io/metadata.name: opentelemetry }
 
   - it: lets out only DNS and HTTPS to public addresses, and nothing in
     template: templates/networkpolicy.yaml
