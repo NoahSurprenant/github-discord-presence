@@ -21,7 +21,7 @@ public class LanguageIconTests
         var card = Main(true, "C#");
 
         Assert.Equal("https://icons.example/lang-csharp.png", card.SmallImageUrl);
-        Assert.Equal("Mostly C#", card.SmallText);
+        Assert.Equal("Repo: mostly C#", card.SmallText);
     }
 
     [Fact]
@@ -48,5 +48,41 @@ public class LanguageIconTests
         while (!File.Exists(Path.Combine(root, "GitHubDiscordPresence.slnx")))
             root = Path.GetDirectoryName(root)!;
         return root;
+    }
+}
+
+public class ChangeLanguageTests
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-12-19T20:00:00Z");
+
+    [Fact]
+    public void The_language_with_the_most_changed_lines_wins_and_unlisted_files_dont_count()
+    {
+        Assert.Equal("TypeScript", ChangeLanguage.Of([new("a.ts", 30), new("b.tsx", 20), new("c.cs", 45), new("README.md", 500)]));
+        Assert.Equal("Dockerfile", ChangeLanguage.Of([new("deploy/Dockerfile", 3), new("x.yml", 9)]));
+        Assert.Equal("C++", ChangeLanguage.Of([new("src/Engine.CPP", 1)]));
+        Assert.Null(ChangeLanguage.Of([new("values.yaml", 10), new("notes.md", 4)]));
+        Assert.Null(ChangeLanguage.Of([]));
+    }
+
+    [Fact]
+    public void Commit_and_pull_request_cards_show_their_own_language_and_fall_back_to_the_repositorys()
+    {
+        var composer = new PresenceComposer("me", "https://images.example/private.png", new PresenceIcons("https://icons.example/"));
+        var events = new[]
+        {
+            GitHubEvent.MergedPullRequest("me/tools", true, null, 12, Now.AddMinutes(-20), "C#"),
+            Events.Push("2", "me/tools", true, "2026-12-19T19:00:00Z", 20) with { Language = "C#" },
+            Events.Push("1", "me/other", true, "2026-12-19T18:00:00Z", 10) with { Language = "Go" },
+        };
+        var commits = new Dictionary<long, IReadOnlyCollection<string>?> { [20] = ["a", "b"], [10] = ["c"] };
+        var summary = ActivitySummarizer.Summarize(events, commits, Now);
+
+        var cards = composer.Compose(summary, Now, new ChangeLanguages("Rust", null));
+
+        Assert.Equal(("https://icons.example/lang-rust.png", "Commit: mostly Rust"), (cards[0].SmallImageUrl, cards[0].SmallText));
+        Assert.Equal("Repo: mostly C#", cards[1].SmallText); // most active: the repository's
+        Assert.Equal("Repo: mostly C#", cards[2].SmallText); // the pull request's files told nothing
+        Assert.Equal("Pull request: mostly Python", composer.Compose(summary, Now, new ChangeLanguages(null, "Python"))[2].SmallText);
     }
 }

@@ -202,6 +202,23 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
         return doc is null ? null : (doc.RootElement.GetProperty("sha").GetString()!, AuthorLogin(doc.RootElement));
     }
 
+    /// <summary>The files a commit changed, with how many lines each (GitHub lists up to 300); null if unreadable.</summary>
+    public async Task<IReadOnlyList<ChangedFile>?> GetCommitFilesAsync(string repo, string sha, CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync($"repos/{repo}/commits/{Uri.EscapeDataString(sha)}", ct);
+        return doc is null || !doc.RootElement.TryGetProperty("files", out var files) ? null : ChangedFiles(files);
+    }
+
+    /// <summary>The files a pull request changed (the first 100: enough to tell its language); null if unreadable.</summary>
+    public async Task<IReadOnlyList<ChangedFile>?> GetPullRequestFilesAsync(string repo, int number, CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync($"repos/{repo}/pulls/{number}/files?per_page={PageSize}", ct);
+        return doc is null ? null : ChangedFiles(doc.RootElement);
+    }
+
+    private static List<ChangedFile> ChangedFiles(JsonElement files) =>
+        files.EnumerateArray().Select(f => new ChangedFile(f.GetProperty("filename").GetString()!, f.GetProperty("changes").GetInt32())).ToList();
+
     private static string? AuthorLogin(JsonElement commit) =>
         commit.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object ? a.GetProperty("login").GetString() : null;
 

@@ -38,7 +38,9 @@ public static class PreviewPage
                 [1] = ["a", "b", "c", "d", "e", "f"],
                 [2] = ["g", "h"],
             };
-            var composed = composer.Compose(ActivitySummarizer.Summarize(events, commits, Now), Now);
+            // The latest commit is mostly TypeScript in a C# repository; the merged pull request's files tell nothing, so
+            // its card shows its repository's language.
+            var composed = composer.Compose(ActivitySummarizer.Summarize(events, commits, Now), Now, new ChangeLanguages("TypeScript", null));
             string[] kinds = ["Commits card", "Most active repo", "Merges card"];
             for (var i = 0; i < composed.Count; i++)
                 cards.Add(($"{kinds[i]} · {visibility}", composed[i]));

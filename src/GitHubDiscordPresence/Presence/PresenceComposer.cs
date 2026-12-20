@@ -53,6 +53,9 @@ public sealed record PresenceIcons(string BaseUrl)
 /// <summary>A link button under the presence. Other people see these; Discord doesn't show them on your own profile.</summary>
 public sealed record PresenceButton(string Label, string Url);
 
+/// <summary>The languages of the latest pushed commit and the latest merged pull request, from their changed files.</summary>
+public sealed record ChangeLanguages(string? Commit, string? PullRequest);
+
 /// <summary>Turns a summary into the cards the presence rotates through.</summary>
 public sealed class PresenceComposer(string login, string privateImageUrl, PresenceIcons? icons = null)
 {
@@ -69,10 +72,10 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
     /// <summary>
     /// The cards for this summary, or none when there is nothing to show (the presence is then cleared). The first
     /// card is the main one: commit totals and the latest push. Every card links its top line to the user's profile and
-    /// its bottom line to what it names (public only). The small icon is the logo of the repository's main language
-    /// (public only).
+    /// its bottom line to what it names (public only). The small icon is a language logo (public only): of the
+    /// commit or pull request the card names, from the files it changed, else of the repository.
     /// </summary>
-    public IReadOnlyList<PresenceCard> Compose(ActivitySummary summary, DateTimeOffset now)
+    public IReadOnlyList<PresenceCard> Compose(ActivitySummary summary, DateTimeOffset now, ChangeLanguages? changes = null)
     {
         if (summary.IsEmpty)
             return [];
@@ -87,8 +90,9 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
                 : $"{Count(summary.Pushes, "push", "pushes")} · last 24h";
             // The line and button open the newest commit of that push (the repository when it has none we can name).
             var commit = CommitUrl(push);
-            cards.Add(Card(totals, $"Pushed to {Name(push.Repo)}", push.Repo, since, commit ?? RepoUrl(push.Repo),
-                commit is null ? null : new PresenceButton($"Open commit {push.Head![..7]}", commit)));
+            var main = Card(totals, $"Pushed to {Name(push.Repo)}", push.Repo, since, commit ?? RepoUrl(push.Repo),
+                commit is null ? null : new PresenceButton($"Open commit {push.Head![..7]}", commit));
+            cards.Add(commit is null ? main : WithLanguage(main, changes?.Commit, "Commit"));
         }
         if (summary.MostActive is { } top && summary.Repos > 1)
             // Like the other cards: the 24-hour count on top, the repository it's about below (where its link is).
@@ -97,14 +101,15 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
         if (summary.LatestMerge is { } merge)
         {
             var which = merge.Repo.IsPublic ? $"{merge.Repo.ShortName} #{merge.Number}" : Name(merge.Repo);
-            cards.Add(Card(
+            var merged = Card(
                 $"{Count(summary.MergedPullRequests, "pull request")} merged · last 24h",
                 $"Merged: {which}",
                 merge.Repo,
                 since,
                 PullUrl(merge),
                 // The merge card's button opens the pull request it names, not the repository.
-                PullUrl(merge) is { } pull ? new PresenceButton($"Open #{merge.Number}", pull) : null));
+                PullUrl(merge) is { } pull ? new PresenceButton($"Open #{merge.Number}", pull) : null);
+            cards.Add(merge.Repo.IsPublic ? WithLanguage(merged, changes?.PullRequest, "Pull request") : merged);
         }
         return cards;
     }
@@ -137,7 +142,7 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
             DetailsUrl = Profile,
             StateUrl = stateUrl,
             SmallImageUrl = LanguageIcon(repo.Language) is { } icon ? _icons.Url(icon) : null,
-            SmallText = LanguageIcon(repo.Language) is null ? null : $"Mostly {repo.Language}",
+            SmallText = LanguageIcon(repo.Language) is null ? null : $"Repo: mostly {repo.Language}",
         };
     }
 
@@ -145,6 +150,15 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
     /// The icon for a repository's main language as GitHub names it, or null for one without an icon (or none: a
     /// private repository's language isn't kept).
     /// </summary>
+    /// <summary>
+    /// The card with the language of the commit or pull request it names, when its changed files tell one that has an
+    /// icon; otherwise it keeps its repository's.
+    /// </summary>
+    private PresenceCard WithLanguage(PresenceCard card, string? language, string what) =>
+        LanguageIcon(language) is { } icon
+            ? card with { SmallImageUrl = _icons.Url(icon), SmallText = $"{what}: mostly {language}" }
+            : card;
+
     public static string? LanguageIcon(string? language) => language switch
     {
         "C#" => "lang-csharp",
