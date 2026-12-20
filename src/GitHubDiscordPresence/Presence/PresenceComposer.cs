@@ -69,10 +69,11 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
     /// <summary>
     /// The cards for this summary, or none when there is nothing to show (the presence is then cleared). The first
     /// card is the main one: commit totals and the latest push. Every card links its top line to the user's profile and
-    /// its bottom line to what it names (public only). No small icon: a coloured dot by the name would read as
-    /// Discord's online/busy/away status.
+    /// its bottom line to what it names (public only). The commits card's small icon is the CI result of the commit it
+    /// links (<paramref name="ci"/>): a green tick, a red cross or a clock on dark grey, never a plain coloured dot, which
+    /// would read as Discord's online/busy/away status.
     /// </summary>
-    public IReadOnlyList<PresenceCard> Compose(ActivitySummary summary, DateTimeOffset now)
+    public IReadOnlyList<PresenceCard> Compose(ActivitySummary summary, DateTimeOffset now, GitHub.CiState? ci = null)
     {
         if (summary.IsEmpty)
             return [];
@@ -88,7 +89,21 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
             // The line and button open the newest commit of that push (the repository when it has none we can name).
             var commit = CommitUrl(push);
             cards.Add(Card(totals, $"Pushed to {Name(push.Repo)}", push.Repo, since, commit ?? RepoUrl(push.Repo),
-                commit is null ? null : new PresenceButton($"Open commit {push.Head![..7]}", commit)));
+                commit is null ? null : new PresenceButton($"Open commit {push.Head![..7]}", commit)) with
+            {
+                SmallImageUrl = commit is null || ci is null ? null : _icons.Url(ci switch
+                {
+                    GitHub.CiState.Passed => "ci-passed",
+                    GitHub.CiState.Failed => "ci-failed",
+                    _ => "ci-running",
+                }),
+                SmallText = commit is null || ci is null ? null : ci switch
+                {
+                    GitHub.CiState.Passed => $"CI passed on {push.Head![..7]}",
+                    GitHub.CiState.Failed => $"CI failed on {push.Head![..7]}",
+                    _ => $"CI running on {push.Head![..7]}",
+                },
+            });
         }
         if (summary.MostActive is { } top && summary.Repos > 1)
             // Like the other cards: the 24-hour count on top, the repository it's about below (where its link is).

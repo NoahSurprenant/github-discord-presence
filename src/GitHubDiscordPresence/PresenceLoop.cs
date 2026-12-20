@@ -44,6 +44,8 @@ public sealed class PresenceLoop(
     private TokenSetup? _setup;
     private PresenceComposer? _composer;
     private ActivitySummary? _summary;
+    private CiState? _ci;
+    private string? _ciSha;
     private DateTimeOffset _nextLogin = DateTimeOffset.MinValue;
     private DateTimeOffset _nextPoll = DateTimeOffset.MinValue;
     private DateTimeOffset _nextRefresh = DateTimeOffset.MinValue;
@@ -74,7 +76,7 @@ public sealed class PresenceLoop(
             await PollAsync(now, ct);
 
         // Composed every turn from the last summary: the cards rotate between polls.
-        IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow());
+        IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow(), _ci);
         display.Show(cards.Count == 0 ? null : cards[_turn++ % cards.Count]);
     }
 
@@ -129,6 +131,33 @@ public sealed class PresenceLoop(
         }
     }
 
+    /// <summary>
+    /// The CI result of the latest push's commit (public repositories only: a private one's commit isn't kept). A
+    /// finished result for the same commit isn't asked again; if it can't be read this time, the last one stays.
+    /// </summary>
+    private async Task ReadCiAsync(CancellationToken ct)
+    {
+        if (_summary?.LatestPush is not { Head: { } sha, Repo.FullName: { } repo })
+        {
+            (_ci, _ciSha) = (null, null);
+            return;
+        }
+        if (sha == _ciSha && _ci is CiState.Passed or CiState.Failed)
+            return;
+        try
+        {
+            _ci = await github.GetCommitCiAsync(repo, sha, ct);
+            _ciSha = sha;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            // Another commit's result would be wrong for this one.
+            if (sha != _ciSha)
+                _ci = null;
+            logger.LogWarning(e, "Reading the latest commit's CI failed; keeping the last result for the same commit");
+        }
+    }
+
     private async Task PollAsync(DateTimeOffset now, CancellationToken ct)
     {
         // Each poll is a trace; its GitHub calls are HTTP client spans under it.
@@ -142,6 +171,7 @@ public sealed class PresenceLoop(
             _summary = ActivitySummarizer.Summarize(events, counted, now);
             _nextPoll = now + options.MinimumPoll;
             status?.PollSucceeded(_summary);
+            await ReadCiAsync(ct);
             trace?.SetTag("presence.pushes", _summary.Pushes);
             trace?.SetTag("presence.commits", _summary.Commits);
         }

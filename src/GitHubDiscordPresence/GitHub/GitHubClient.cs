@@ -32,6 +32,10 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
 
     private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, DateTimeOffset Until)> _repoInfo = [];
     private readonly Dictionary<string, DateTimeOffset> _unreadableUntil = [];
+    private readonly HashSet<string> _warnedCi = [];
+
+    /// <summary>Check runs read for one commit at most (10 pages of 100).</summary>
+    private const int MaxCheckRunPages = 10;
 
 
     /// <summary>Applies the token and the headers GitHub asks API clients to send.</summary>
@@ -126,6 +130,54 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
                 item.GetProperty("number").GetInt32(), pr.GetProperty("merged_at").GetDateTimeOffset()));
         }
         return merged;
+    }
+
+    /// <summary>
+    /// The CI result of one commit: its check runs and commit statuses. Null when it has no CI, or none the token may
+    /// read (warned about once).
+    /// </summary>
+    public async Task<CiState?> GetCommitCiAsync(string repo, string sha, CancellationToken ct)
+    {
+        var runs = await CheckRunsAsync(repo, sha, ct);
+        using var combined = await GetJsonAsync($"repos/{repo}/commits/{sha}/status", ct);
+        if (combined is null)
+            WarnOnce("commit statuses", repo);
+        // The combined status reads "pending" when there are no statuses at all: only the individual ones count.
+        var statuses = combined?.RootElement.GetProperty("statuses").EnumerateArray()
+            .Select(s => s.GetProperty("state").GetString() ?? "").ToList() ?? [];
+        return CiStatus.Combine(runs, statuses);
+    }
+
+    /// <summary>Every check run of a commit, a page of 100 at a time (a big matrix build has more than one page).</summary>
+    private async Task<List<(string Status, string? Conclusion)>> CheckRunsAsync(string repo, string sha, CancellationToken ct)
+    {
+        var runs = new List<(string Status, string? Conclusion)>();
+        for (var page = 1; page <= MaxCheckRunPages; page++)
+        {
+            using var doc = await GetJsonAsync($"repos/{repo}/commits/{sha}/check-runs?per_page={PageSize}&page={page}", ct);
+            if (doc is null)
+            {
+                WarnOnce("check runs", repo);
+                break;
+            }
+            var batch = doc.RootElement.GetProperty("check_runs").EnumerateArray()
+                .Select(c => (c.GetProperty("status").GetString() ?? "",
+                    c.TryGetProperty("conclusion", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null))
+                .ToList();
+            runs.AddRange(batch);
+            var total = doc.RootElement.TryGetProperty("total_count", out var t) ? t.GetInt32() : runs.Count;
+            if (batch.Count < PageSize || runs.Count >= total)
+                break;
+        }
+        return runs;
+    }
+
+    /// <summary>Once per kind: a CI read the token isn't allowed (a fine-grained token without Checks or Commit statuses).</summary>
+    private void WarnOnce(string what, string repo)
+    {
+        if (_warnedCi.Add(what))
+            _logger.LogWarning("Can't read the {What} of {Repo}'s latest commit; the CI icon may be missing or incomplete " +
+                "(a fine-grained token needs Checks and Commit statuses read)", what, repo);
     }
 
     /// <summary>

@@ -24,6 +24,7 @@ public static class PreviewPage
     {
         var composer = new PresenceComposer(Login, GitHubMark, icons);
         var cards = new List<(string, PresenceCard)>();
+        var ciCards = new List<(string, PresenceCard)>();
         foreach (var isPublic in new[] { true, false })
         {
             var visibility = isPublic ? "public repo" : "private repo";
@@ -38,11 +39,17 @@ public static class PreviewPage
                 [1] = ["a", "b", "c", "d", "e", "f"],
                 [2] = ["g", "h"],
             };
-            var composed = composer.Compose(ActivitySummarizer.Summarize(events, commits, Now), Now);
+            var summary = ActivitySummarizer.Summarize(events, commits, Now);
+            var composed = composer.Compose(summary, Now, CiState.Passed);
             string[] kinds = ["Commits card", "Most active repo", "Merges card"];
             for (var i = 0; i < composed.Count; i++)
                 cards.Add(($"{kinds[i]} · {visibility}", composed[i]));
+            // The commits card's other CI results (a private push has no CI icon: its commit isn't kept)
+            if (isPublic)
+                ciCards.AddRange(new[] { CiState.Failed, CiState.Running }.Select(s =>
+                    ($"Commits card · CI {s.ToString().ToLowerInvariant()}", composer.Compose(summary, Now, s)[0])));
         }
+        cards.AddRange(ciCards);
         return cards;
     }
 
