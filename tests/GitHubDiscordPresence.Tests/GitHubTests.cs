@@ -1,5 +1,6 @@
 using System.Net;
 using GitHubDiscordPresence.GitHub;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GitHubDiscordPresence.Tests;
@@ -8,12 +9,12 @@ public class GitHubTests
 {
     private static readonly DateTimeOffset Since = DateTimeOffset.Parse("2026-12-18T20:00:00Z");
 
-    private static (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer)
+    private static (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer, ILogger<GitHubClient>? logger = null)
     {
         var fake = new FakeHttp(answer);
         var http = new HttpClient(fake);
         GitHubClient.Configure(http, "token");
-        return (new GitHubClient(http), fake);
+        return (new GitHubClient(http, logger), fake);
     }
 
     private static string Path(HttpRequestMessage r) => r.RequestUri!.AbsolutePath;
@@ -100,6 +101,69 @@ public class GitHubTests
         Assert.Equal(2, ActivityCalls());
         Assert.Single(first); // the push; the merge comes from search
         Assert.Contains("actor=me", fake.Requests.First(r => Path(r).EndsWith("/activity")).RequestUri!.Query);
+    }
+
+    [Fact]
+    public async Task A_failed_repository_lookup_is_not_remembered_as_private()
+    {
+        var limited = true;
+        var (client, _) = Make(r => Path(r) == "/search/issues"
+            ? FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("PlayGrifball/GrifballWebApp", 9, "2026-12-19T18:00:00Z")) + "}")
+            // GitHub's secondary rate limit: a 403 without X-RateLimit-Remaining: 0
+            : limited ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+            : FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/PlayGrifball"}}"""));
+
+        Assert.False((await client.SearchMergedPullRequestsAsync("me", Since, default)).Single().IsPublic); // unknown: hidden this time
+        limited = false;
+        Assert.True((await client.SearchMergedPullRequestsAsync("me", Since, default)).Single().IsPublic);
+    }
+
+    [Fact]
+    public async Task A_full_page_of_activity_or_merges_is_logged()
+    {
+        var logger = new ListLogger<GitHubClient>();
+        var full = Enumerable.Range(1, 100).Select(i => Events.ActivityJson(i, "push", "2026-12-19T19:00:00Z")).ToArray();
+        var (client, _) = Make(r => Path(r) == "/search/issues"
+            ? FakeHttp.Json("{\"items\":" + Events.Array(Enumerable.Range(1, 100).Select(i => Events.SearchItemJson("me/tools", i, "2026-12-19T18:00:00Z")).ToArray()) + "}")
+            : Path(r) == "/repos/me/tools" ? FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"a"}}""")
+            : FakeHttp.Json(Events.Array(full)), logger);
+
+        await client.GetRepoActivityAsync(new RecentRepo("me/tools", false, null, null), "me", default);
+        await client.SearchMergedPullRequestsAsync("me", Since, default);
+
+        Assert.Equal(2, logger.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains("older ones aren't counted")));
+    }
+
+    [Fact]
+    public async Task A_fine_grained_token_that_sees_no_private_repository_is_warned_about()
+    {
+        var (client, _) = Make(r => Path(r) switch
+        {
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, "2026-12-19T19:00:00Z"))),
+            "/search/issues" => FakeHttp.Json("""{"items":[]}"""),
+            _ => FakeHttp.Json("[]"),
+        });
+        var logger = new ListLogger<ActivitySource>();
+
+        await new ActivitySource(client, logger).GetAsync("me", Since, TokenKind.FineGrained, default);
+
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("none of your private repositories"));
+    }
+
+    [Fact]
+    public async Task A_classic_token_without_private_repositories_is_not_warned_about()
+    {
+        var (client, _) = Make(r => Path(r) switch
+        {
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, "2026-12-19T19:00:00Z"))),
+            "/search/issues" => FakeHttp.Json("""{"items":[]}"""),
+            _ => FakeHttp.Json("[]"),
+        });
+        var logger = new ListLogger<ActivitySource>();
+
+        await new ActivitySource(client, logger).GetAsync("me", Since, TokenKind.Classic, default);
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
     }
 
     [Fact]
