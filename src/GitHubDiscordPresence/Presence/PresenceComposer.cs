@@ -42,10 +42,12 @@ public sealed record PresenceCard(
 /// <summary>The small icon for each CI result.</summary>
 public sealed record CiImages(string Passing, string Failing, string Running)
 {
-    /// <summary>GitHub's own Unicode emoji images: ✅, ❌ and 🟡.</summary>
+    /// <summary>
+    /// GitHub's own Unicode emoji images: 🟢, 🔴 and 🟡 (GitHub's ✅ is a grey tick, hard to read on Discord's dark card).
+    /// </summary>
     public static readonly CiImages Default = new(
-        "https://github.githubassets.com/images/icons/emoji/unicode/2705.png",
-        "https://github.githubassets.com/images/icons/emoji/unicode/274c.png",
+        "https://github.githubassets.com/images/icons/emoji/unicode/1f7e2.png",
+        "https://github.githubassets.com/images/icons/emoji/unicode/1f534.png",
         "https://github.githubassets.com/images/icons/emoji/unicode/1f7e1.png");
 
     public string For(CiState state) => state switch

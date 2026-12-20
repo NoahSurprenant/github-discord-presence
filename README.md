@@ -17,7 +17,7 @@ The presence rotates every 20 seconds through:
 - pull requests merged in the last 24 hours, and the latest one
 
 Discord's timer counts from your latest push or merge, the same on every card, so it keeps counting while they rotate.
-The small icon on the picture is the CI result of your most recently updated pull request (✅ passing, ❌ failing,
+The small icon on the picture is the CI result of your most recently updated pull request (🟢 passing, 🔴 failing,
 🟡 running; hover for which one). The top line links to your GitHub profile and the bottom one to the repository or
 pull request it names (public only). The server member list shows the top line instead of "Playing <app>".
 
