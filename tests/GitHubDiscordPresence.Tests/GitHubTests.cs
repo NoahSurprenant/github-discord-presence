@@ -45,10 +45,10 @@ public class GitHubTests
     {
         var (client, fake) = Make(r => Path(r) switch
         {
-            "/search/issues" => FakeHttp.Json($$"""{"items":[
-                {{Events.SearchItemJson("someone/upstream", 12, "2026-12-19T18:00:00Z")}},
-                {{Events.SearchItemJson("me/secret", 3, "2026-12-19T17:00:00Z")}},
-                {{Events.SearchItemJson("me/closed", 4, null)}}]}"""),
+            "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(
+                Events.SearchItemJson("someone/upstream", 12, "2026-12-19T18:00:00Z"),
+                Events.SearchItemJson("me/secret", 3, "2026-12-19T17:00:00Z"),
+                Events.SearchItemJson("me/closed", 4, null)) + "}"),
             "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/someone"}}"""),
             "/repos/me/secret" => FakeHttp.Json("""{"private":true,"owner":{"avatar_url":"https://avatars.example/me"}}"""),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
