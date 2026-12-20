@@ -2,6 +2,7 @@ using System.Net;
 using GitHubDiscordPresence.GitHub;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace GitHubDiscordPresence.Tests;
 
@@ -9,12 +10,14 @@ public class GitHubTests
 {
     private static readonly DateTimeOffset Since = DateTimeOffset.Parse("2026-12-18T20:00:00Z");
 
-    private static (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer, ILogger<GitHubClient>? logger = null)
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-19T20:00:00Z"));
+
+    private (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer, ILogger<GitHubClient>? logger = null)
     {
         var fake = new FakeHttp(answer);
         var http = new HttpClient(fake);
         GitHubClient.Configure(http, "token");
-        return (new GitHubClient(http, logger), fake);
+        return (new GitHubClient(http, logger, _time), fake);
     }
 
     private static string Path(HttpRequestMessage r) => r.RequestUri!.AbsolutePath;
@@ -164,6 +167,123 @@ public class GitHubTests
         await new ActivitySource(client, logger).GetAsync("me", Since, TokenKind.Classic, default);
 
         Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task A_failed_activity_read_is_not_kept_until_the_next_push()
+    {
+        var fail = true;
+        var (client, fake) = Make(r => Path(r) switch
+        {
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, "2026-12-19T12:00:00Z"))),
+            "/repos/me/tools/activity" => fail
+                ? new HttpResponseMessage(HttpStatusCode.Forbidden) // the secondary rate limit
+                : FakeHttp.Json(Events.Array(Events.ActivityJson(1, "push", "2026-12-19T12:00:00Z"))),
+            _ => FakeHttp.Json("""{"items":[]}"""),
+        });
+        var source = new ActivitySource(client, NullLogger<ActivitySource>.Instance, _time);
+
+        Assert.Empty(await source.GetAsync("me", Since, TokenKind.Classic, default));
+        fail = false;
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Single(await source.GetAsync("me", Since, TokenKind.Classic, default)); // same pushed_at, read again
+    }
+
+    [Fact]
+    public async Task Activity_read_just_after_a_push_is_read_again_until_it_settles()
+    {
+        // pushed_at is 19:59; the first read (20:00) is before GitHub's activity has the push.
+        var withPush = false;
+        var (client, fake) = Make(r => Path(r) switch
+        {
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, "2026-12-19T19:59:00Z"))),
+            "/repos/me/tools/activity" => FakeHttp.Json(withPush ? Events.Array(Events.ActivityJson(1, "push", "2026-12-19T19:59:00Z")) : "[]"),
+            _ => FakeHttp.Json("""{"items":[]}"""),
+        });
+        var source = new ActivitySource(client, NullLogger<ActivitySource>.Instance, _time);
+        int ActivityCalls() => fake.Requests.Count(r => Path(r).EndsWith("/activity"));
+
+        Assert.Empty(await source.GetAsync("me", Since, TokenKind.Classic, default));
+        withPush = true;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Single(await source.GetAsync("me", Since, TokenKind.Classic, default));
+
+        // Once the push is well in the past, an unchanged pushed_at isn't read again.
+        _time.Advance(TimeSpan.FromMinutes(30));
+        var before = ActivityCalls();
+        await source.GetAsync("me", Since, TokenKind.Classic, default);
+        await source.GetAsync("me", Since, TokenKind.Classic, default);
+        Assert.Equal(before + 1, ActivityCalls()); // one settling read after the window, then cached
+    }
+
+    [Fact]
+    public async Task A_repository_made_private_stops_showing_within_the_hour()
+    {
+        var isPrivate = false;
+        var (client, _) = Make(r => Path(r) == "/search/issues"
+            ? FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("someone/upstream", 3, "2026-12-19T18:00:00Z")) + "}")
+            : FakeHttp.Json($$"""{"private":{{(isPrivate ? "true" : "false")}},"owner":{"avatar_url":"a"}}"""));
+
+        Assert.True((await client.SearchMergedPullRequestsAsync("me", Since, default)).Single().IsPublic);
+        isPrivate = true;
+        _time.Advance(TimeSpan.FromMinutes(61));
+
+        Assert.False((await client.SearchMergedPullRequestsAsync("me", Since, default)).Single().IsPublic);
+    }
+
+    [Fact]
+    public async Task An_unreadable_repository_is_not_asked_about_every_poll()
+    {
+        var (client, fake) = Make(r => Path(r) == "/search/issues"
+            ? FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("gone/repo", 1, "2026-12-19T18:00:00Z")) + "}")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
+        int Lookups() => fake.Requests.Count(r => Path(r) == "/repos/gone/repo");
+
+        await client.SearchMergedPullRequestsAsync("me", Since, default);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        await client.SearchMergedPullRequestsAsync("me", Since, default);
+        Assert.Equal(1, Lookups());
+
+        _time.Advance(TimeSpan.FromMinutes(15));
+        await client.SearchMergedPullRequestsAsync("me", Since, default);
+        Assert.Equal(2, Lookups()); // asked again after a while
+    }
+
+    [Fact]
+    public async Task Unknown_commits_are_asked_about_again_after_a_while()
+    {
+        var fail = true;
+        var (client, _) = Make(_ => fail
+            ? new HttpResponseMessage(HttpStatusCode.Forbidden) // the secondary rate limit
+            : FakeHttp.Json("""{"commits":[{"sha":"a","author":{"login":"me"}}]}"""));
+        var counter = new CommitCounter(client, NullLogger<CommitCounter>.Instance, _time);
+        var push = Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10);
+
+        Assert.Null((await counter.CountAsync([push], "me", default))[10]);
+        fail = false;
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Null((await counter.CountAsync([push], "me", default))[10]); // not asked again right away
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        Assert.Single((await counter.CountAsync([push], "me", default))[10]!);
+    }
+
+    [Fact]
+    public async Task A_fine_grained_token_with_private_repositories_but_a_quiet_day_is_not_warned_about()
+    {
+        var (client, _) = Make(r => Path(r) switch
+        {
+            "/user/repos" when r.RequestUri!.Query.Contains("visibility=private") => FakeHttp.Json(Events.Array(Events.RepoJson("me/secret", true, "2026-12-01T00:00:00Z"))),
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, "2026-12-19T19:00:00Z"))),
+            "/search/issues" => FakeHttp.Json("""{"items":[]}"""),
+            _ => FakeHttp.Json("[]"),
+        });
+        var logger = new ListLogger<ActivitySource>();
+
+        await new ActivitySource(client, logger, _time).GetAsync("me", Since, TokenKind.FineGrained, default);
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("none of your private repositories"));
     }
 
     [Fact]
