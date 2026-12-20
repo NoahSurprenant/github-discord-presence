@@ -33,6 +33,7 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, DateTimeOffset Until)> _repoInfo = [];
     private readonly Dictionary<string, DateTimeOffset> _unreadableUntil = [];
 
+
     /// <summary>Applies the token and the headers GitHub asks API clients to send.</summary>
     public static void Configure(HttpClient http, string token)
     {

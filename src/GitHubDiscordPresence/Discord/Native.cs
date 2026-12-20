@@ -49,6 +49,9 @@ internal static unsafe class Native
     public const int ActivityTypePlaying = 0;
     public const int TokenTypeBearer = 1;
 
+    /// <summary>StatusDisplayTypes.Details: the member list shows the top line instead of the app's name.</summary>
+    public const int StatusDisplayDetails = 2;
+
     [DllImport(Lib)] public static extern void Discord_RunCallbacks();
     [DllImport(Lib)] public static extern void Discord_Free(void* ptr);
 
@@ -101,6 +104,9 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void Discord_Activity_SetDetails(DiscordHandle* self, DiscordString* value);
     [DllImport(Lib)] public static extern void Discord_Activity_SetState(DiscordHandle* self, DiscordString* value);
     [DllImport(Lib)] public static extern void Discord_Activity_SetAssets(DiscordHandle* self, DiscordHandle* value);
+    [DllImport(Lib)] public static extern void Discord_Activity_SetDetailsUrl(DiscordHandle* self, DiscordString* value);
+    [DllImport(Lib)] public static extern void Discord_Activity_SetStateUrl(DiscordHandle* self, DiscordString* value);
+    [DllImport(Lib)] public static extern void Discord_Activity_SetStatusDisplayType(DiscordHandle* self, int* value);
     [DllImport(Lib)] public static extern void Discord_Activity_SetTimestamps(DiscordHandle* self, DiscordHandle* value);
 
     [DllImport(Lib)] public static extern void Discord_ActivityTimestamps_Init(DiscordHandle* self);
