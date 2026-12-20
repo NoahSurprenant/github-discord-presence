@@ -86,10 +86,12 @@ try
     var app = builder.Build();
     // Only the health endpoints: no other HTTP surface.
     app.MapAppHealthChecks();
+    // Looked up before running: RunAsync disposes the services when the host stops, so asking afterwards throws
+    // (every shutdown logged a false "Stopped by an error" and exited 1).
+    var worker = app.Services.GetServices<IHostedService>().OfType<Worker>().Single();
     await app.RunAsync();
     // A worker that failed stops the host without throwing here (BackgroundService's StopHost): report it as the
     // failure it is, so the pod exits non-zero with a Fatal line.
-    var worker = app.Services.GetServices<IHostedService>().OfType<Worker>().Single();
     if (worker.ExecuteTask is { IsFaulted: true } failed)
     {
         Log.Fatal(failed.Exception!.GetBaseException(), "The presence worker stopped with an error");
