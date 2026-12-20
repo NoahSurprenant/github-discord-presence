@@ -35,7 +35,7 @@ builder.Services.AddSingleton(sp =>
 {
     var http = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
     GitHubClient.Configure(http, githubToken);
-    return new GitHubClient(http, sp.GetRequiredService<ILogger<GitHubClient>>());
+    return new GitHubClient(http, sp.GetRequiredService<ILogger<GitHubClient>>(), sp.GetRequiredService<TimeProvider>());
 });
 builder.Services.AddSingleton<CommitCounter>();
 builder.Services.AddSingleton<ActivitySource>();

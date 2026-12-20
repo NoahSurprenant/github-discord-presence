@@ -11,9 +11,16 @@ namespace GitHubDiscordPresence.GitHub;
 /// timeline isn't used: GitHub adds push events to it hours late (36-43 hours on 2026-12-19, against 6 documented),
 /// so pushes come from each repository's activity and merges from search, both current.
 /// </summary>
-public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger = null)
+public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger = null, TimeProvider? time = null)
 {
     private readonly ILogger _logger = logger ?? NullLogger<GitHubClient>.Instance;
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    /// <summary>How long a repository's visibility is trusted (a public one made private stops showing within this).</summary>
+    public static readonly TimeSpan RepoInfoFor = TimeSpan.FromHours(1);
+
+    /// <summary>How long a repository that can't be read (gone, no access) is left alone before asking again.</summary>
+    public static readonly TimeSpan UnreadableRepoFor = TimeSpan.FromMinutes(15);
 
     /// <summary>The most a list or search returns in one page; a full page may mean more weren't read.</summary>
     private const int PageSize = 100;
@@ -23,7 +30,8 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     /// <summary>Repositories by last push, 100 a page: a day's work never reaches past this many.</summary>
     private const int MaxRepoPages = 5;
 
-    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl)> _repoInfo = [];
+    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, DateTimeOffset Until)> _repoInfo = [];
+    private readonly Dictionary<string, DateTimeOffset> _unreadableUntil = [];
 
     /// <summary>Applies the token and the headers GitHub asks API clients to send.</summary>
     public static void Configure(HttpClient http, string token)
@@ -70,7 +78,7 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
                 r.GetProperty("owner").GetProperty("avatar_url").GetString(),
                 r.TryGetProperty("pushed_at", out var p) && p.ValueKind == JsonValueKind.String ? p.GetDateTimeOffset() : null)).ToList();
             foreach (var r in batch)
-                _repoInfo[r.FullName] = (r.IsPrivate, r.AvatarUrl);
+                _repoInfo[r.FullName] = (r.IsPrivate, r.AvatarUrl, _time.GetUtcNow() + RepoInfoFor);
             repos.AddRange(batch.Where(r => r.PushedAt >= since));
             if (batch.Count < 100 || batch[^1].PushedAt is not { } last || last < since)
                 break;
@@ -125,12 +133,31 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     /// </summary>
     private async Task<(bool IsPrivate, string? AvatarUrl)?> RepoInfoAsync(string repo, CancellationToken ct)
     {
-        if (_repoInfo.TryGetValue(repo, out var known))
-            return known;
-        using var doc = await GetJsonAsync($"repos/{repo}", ct);
-        if (doc is null)
+        var now = _time.GetUtcNow();
+        if (_repoInfo.TryGetValue(repo, out var known) && now < known.Until)
+            return (known.IsPrivate, known.AvatarUrl);
+        if (_unreadableUntil.TryGetValue(repo, out var until) && now < until)
             return null;
-        return _repoInfo[repo] = (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString());
+        using var response = await http.GetAsync($"repos/{repo}", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            _unreadableUntil[repo] = now + UnreadableRepoFor; // gone or no access: ask again in a while, not every poll
+            return null;
+        }
+        if (!response.IsSuccessStatusCode)
+            return null; // a passing failure (the secondary rate limit's 403): hidden this time, asked again next poll
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var info = (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString());
+        _repoInfo[repo] = (info.Item1, info.Item2, now + RepoInfoFor);
+        _unreadableUntil.Remove(repo);
+        return info;
+    }
+
+    /// <summary>Whether the token can see any private repository at all (for the fine-grained setup check).</summary>
+    public async Task<bool> SeesPrivateRepositoriesAsync(CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync("user/repos?visibility=private&per_page=1", ct);
+        return doc is not null && doc.RootElement.EnumerateArray().Any(r => r.GetProperty("private").GetBoolean());
     }
 
     /// <summary>Whether the token can read <paramref name="repo"/>'s commits (Contents: read, for a fine-grained token).</summary>

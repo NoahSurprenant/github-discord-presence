@@ -8,9 +8,14 @@ namespace GitHubDiscordPresence.GitHub;
 /// one. Commits by other people (master merged into a branch) don't count. A push never changes, so each is asked
 /// about once.
 /// </summary>
-public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> logger)
+public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> logger, TimeProvider? time = null)
 {
+    /// <summary>How long a push whose commits couldn't be read waits before they are asked for again.</summary>
+    public static readonly TimeSpan RetryUnknownAfter = TimeSpan.FromMinutes(15);
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Dictionary<long, IReadOnlyCollection<string>?> _byPush = [];
+    private readonly Dictionary<long, DateTimeOffset> _unknownUntil = [];
     private readonly Dictionary<string, string?> _defaultBranches = [];
 
     /// <summary>
@@ -25,16 +30,27 @@ public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> lo
         {
             if (e.Push is not { } push)
                 continue;
-            if (!_byPush.TryGetValue(push.PushId, out var shas))
+            var now = _time.GetUtcNow();
+            // A read answer is kept for good (a push never changes); an unknown one (a passing failure, or no
+            // permission) is asked about again after a while.
+            if (!_byPush.TryGetValue(push.PushId, out var shas)
+                || (shas is null && (!_unknownUntil.TryGetValue(push.PushId, out var retry) || now >= retry)))
             {
                 shas = await ReadAsync(e.RepoName, push, login, ct);
                 _byPush[push.PushId] = shas;
+                if (shas is null)
+                    _unknownUntil[push.PushId] = now + RetryUnknownAfter;
+                else
+                    _unknownUntil.Remove(push.PushId);
             }
             result[push.PushId] = shas;
         }
         // Forget pushes that left the window.
         foreach (var gone in _byPush.Keys.Where(k => !result.ContainsKey(k)).ToList())
+        {
             _byPush.Remove(gone);
+            _unknownUntil.Remove(gone);
+        }
         return result;
     }
 
