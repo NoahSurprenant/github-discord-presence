@@ -202,18 +202,38 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
         return doc is null ? null : (doc.RootElement.GetProperty("sha").GetString()!, AuthorLogin(doc.RootElement));
     }
 
-    /// <summary>The files a commit changed, with how many lines each (GitHub lists up to 300); null if unreadable.</summary>
+    /// <summary>
+    /// The files a commit changed, with how many lines each (GitHub lists up to 300); null if unreadable. None for a
+    /// merge commit: its files are its first parent's diff, mostly other people's changes.
+    /// </summary>
     public async Task<IReadOnlyList<ChangedFile>?> GetCommitFilesAsync(string repo, string sha, CancellationToken ct)
     {
         using var doc = await GetJsonAsync($"repos/{repo}/commits/{Uri.EscapeDataString(sha)}", ct);
-        return doc is null || !doc.RootElement.TryGetProperty("files", out var files) ? null : ChangedFiles(files);
+        if (doc is null || !doc.RootElement.TryGetProperty("files", out var files))
+            return null;
+        if (doc.RootElement.TryGetProperty("parents", out var parents) && parents.GetArrayLength() > 1)
+            return [];
+        return ChangedFiles(files);
     }
 
-    /// <summary>The files a pull request changed (the first 100: enough to tell its language); null if unreadable.</summary>
+    /// <summary>Pull request files read at most (3 pages of 100; GitHub orders them by path, so one page can mislead).</summary>
+    private const int MaxPullFilePages = 3;
+
+    /// <summary>The files a pull request changed (up to 300: enough to tell its language); null if unreadable.</summary>
     public async Task<IReadOnlyList<ChangedFile>?> GetPullRequestFilesAsync(string repo, int number, CancellationToken ct)
     {
-        using var doc = await GetJsonAsync($"repos/{repo}/pulls/{number}/files?per_page={PageSize}", ct);
-        return doc is null ? null : ChangedFiles(doc.RootElement);
+        var all = new List<ChangedFile>();
+        for (var page = 1; page <= MaxPullFilePages; page++)
+        {
+            using var doc = await GetJsonAsync($"repos/{repo}/pulls/{number}/files?per_page={PageSize}&page={page}", ct);
+            if (doc is null)
+                return page == 1 ? null : all;
+            var batch = ChangedFiles(doc.RootElement);
+            all.AddRange(batch);
+            if (batch.Count < PageSize)
+                break;
+        }
+        return all;
     }
 
     private static List<ChangedFile> ChangedFiles(JsonElement files) =>

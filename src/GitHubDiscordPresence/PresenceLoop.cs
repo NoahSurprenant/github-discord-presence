@@ -47,6 +47,9 @@ public sealed class PresenceLoop(
     private ChangeLanguages? _changes;
     // A commit's or merged pull request's language never changes: each is read once ("repo@sha", "repo#n").
     private readonly Dictionary<string, string?> _changeLanguage = [];
+    // One whose files couldn't be read (gone, no access) is asked again only after this.
+    private readonly Dictionary<string, DateTimeOffset> _unreadableChangeUntil = [];
+    public static readonly TimeSpan UnreadableChangeFor = TimeSpan.FromMinutes(15);
     private DateTimeOffset _nextLogin = DateTimeOffset.MinValue;
     private DateTimeOffset _nextPoll = DateTimeOffset.MinValue;
     private DateTimeOffset _nextRefresh = DateTimeOffset.MinValue;
@@ -134,7 +137,8 @@ public sealed class PresenceLoop(
 
     /// <summary>
     /// The languages of the latest pushed commit and merged pull request, from their changed files (public repositories
-    /// only: a private one's commit and number aren't kept). One that can't be read now is asked again next poll.
+    /// only: a private one's commit and number aren't kept). One whose files can't be read is asked again after
+    /// <see cref="UnreadableChangeFor"/>; a failed call, next poll.
     /// </summary>
     private async Task<ChangeLanguages> ReadChangeLanguagesAsync(ActivitySummary summary, CancellationToken ct)
     {
@@ -150,10 +154,19 @@ public sealed class PresenceLoop(
     {
         if (_changeLanguage.TryGetValue(key, out var known))
             return known;
+        var now = time.GetUtcNow();
+        if (_unreadableChangeUntil.TryGetValue(key, out var until) && now < until)
+            return null;
         try
         {
             if (await files() is not { } read)
+            {
+                if (_unreadableChangeUntil.Count >= 100)
+                    _unreadableChangeUntil.Clear();
+                _unreadableChangeUntil[key] = now + UnreadableChangeFor;
                 return null;
+            }
+            _unreadableChangeUntil.Remove(key);
             if (_changeLanguage.Count >= 100)
                 _changeLanguage.Clear();
             return _changeLanguage[key] = ChangeLanguage.Of(read);
