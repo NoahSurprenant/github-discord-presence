@@ -17,6 +17,9 @@ The presence rotates every 20 seconds through:
 - pull requests merged in the last 24 hours, and the latest one
 
 Discord's timer counts from your latest push or merge, the same on every card, so it keeps counting while they rotate.
+The small icon on the picture is the CI result of your most recently updated pull request (✅ passing, ❌ failing,
+🟡 running; hover for which one). The top line links to your GitHub profile and the bottom one to the repository or
+pull request it names (public only). The server member list shows the top line instead of "Playing <app>".
 
 **Private repositories are never named, linked or pictured.** They show as "a private repo", with a generic picture
 and no repository button. A day with no pushes or merges clears the presence.
@@ -48,8 +51,10 @@ GitHub → Settings → Developer settings → Personal access tokens → **Fine
 | Repository access | All repositories | Seeing your private repositories at all |
 | Repository permissions → Metadata | Read-only (added automatically) | Listing repositories and their visibility |
 | Repository permissions → Contents | Read-only | Reading private repositories' activity (pushes) and commits: without it private pushes don't show at all (the log warns) |
+| Repository permissions → Pull requests | Read-only | The latest pull request's head commit, for the CI icon |
+| Repository permissions → Checks, Commit statuses | Read-only | The CI result shown as the small icon |
 
-No other permission is needed: search (merged pull requests) takes none and returns what the token can see. "Events"
+Nothing else: search (merged pull requests) takes no permission and returns what the token can see. "Events"
 under account permissions isn't used.
 
 It is read-only, but it has one owner: it sees your own repositories (forks included), and organizations' and other

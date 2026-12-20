@@ -174,12 +174,23 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
         Native.Discord_Activity_SetType(&activity, Native.ActivityTypePlaying);
         Native.WithString(&activity, card.Details, &Native.Discord_Activity_SetDetails);
         Native.WithString(&activity, card.State, &Native.Discord_Activity_SetState);
+        if (card.DetailsUrl is not null)
+            Native.WithString(&activity, card.DetailsUrl, &Native.Discord_Activity_SetDetailsUrl);
+        if (card.StateUrl is not null)
+            Native.WithString(&activity, card.StateUrl, &Native.Discord_Activity_SetStateUrl);
+        // The member list shows the top line ("64 commits · 6 repos · last 24h"), not "Playing <app>".
+        var display = Native.StatusDisplayDetails;
+        Native.Discord_Activity_SetStatusDisplayType(&activity, &display);
 
         Native.Discord_ActivityAssets_Init(&assets);
         if (card.LargeImageUrl is not null)
             Native.WithString(&assets, card.LargeImageUrl, &Native.Discord_ActivityAssets_SetLargeImage);
         if (card.LargeText is not null)
             Native.WithString(&assets, card.LargeText, &Native.Discord_ActivityAssets_SetLargeText);
+        if (card.SmallImageUrl is not null)
+            Native.WithString(&assets, card.SmallImageUrl, &Native.Discord_ActivityAssets_SetSmallImage);
+        if (card.SmallText is not null)
+            Native.WithString(&assets, card.SmallText, &Native.Discord_ActivityAssets_SetSmallText);
         Native.Discord_Activity_SetAssets(&activity, &assets);
 
         if (card.Since is { } since)

@@ -128,6 +128,41 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     }
 
     /// <summary>
+    /// The CI result of the user's most recently updated pull request, open or merged, in any repository: its head
+    /// commit's check runs and commit statuses. Null when they have no pull request or it has no CI.
+    /// </summary>
+    public async Task<CiStatus?> GetLatestPullRequestCiAsync(string login, CancellationToken ct)
+    {
+        var q = $"is:pr author:{login}";
+        using var search = await GetJsonAsync($"search/issues?q={Uri.EscapeDataString(q)}&sort=updated&order=desc&per_page=1", ct)
+            ?? throw new HttpRequestException("search returned nothing");
+        var item = search.RootElement.GetProperty("items").EnumerateArray().FirstOrDefault();
+        if (item.ValueKind != JsonValueKind.Object)
+            return null;
+        var repo = item.GetProperty("repository_url").GetString()!.Split("/repos/")[1];
+        var number = item.GetProperty("number").GetInt32();
+
+        using var pull = await GetJsonAsync($"repos/{repo}/pulls/{number}", ct);
+        var sha = pull?.RootElement.GetProperty("head").GetProperty("sha").GetString();
+        if (sha is null)
+            return null;
+        using var checks = await GetJsonAsync($"repos/{repo}/commits/{sha}/check-runs?per_page=100", ct);
+        using var combined = await GetJsonAsync($"repos/{repo}/commits/{sha}/status", ct);
+        var runs = checks?.RootElement.GetProperty("check_runs").EnumerateArray()
+            .Select(c => (c.GetProperty("status").GetString() ?? "", c.TryGetProperty("conclusion", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null))
+            .ToList() ?? [];
+        // The combined status reads "pending" when there are no statuses at all: only the individual ones count.
+        var statuses = combined?.RootElement.GetProperty("statuses").EnumerateArray()
+            .Select(s => s.GetProperty("state").GetString() ?? "").ToList() ?? [];
+        if (CiStatus.Combine(runs, statuses) is not { } state)
+            return null;
+
+        // A repository we can't read is treated as private: nothing of it is shown.
+        var info = await RepoInfoAsync(repo, ct) ?? (IsPrivate: true, AvatarUrl: (string?)null);
+        return new CiStatus(state, repo, !info.IsPrivate, info.AvatarUrl, number);
+    }
+
+    /// <summary>
     /// A repository's visibility and owner's avatar, from the repository list or asked once. A failed lookup (gone, no
     /// access, or GitHub's secondary rate limit, which also answers 403) isn't remembered: it is asked again next time.
     /// </summary>
