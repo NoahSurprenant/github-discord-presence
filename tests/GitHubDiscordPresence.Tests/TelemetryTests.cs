@@ -124,6 +124,18 @@ public sealed class TelemetryTests : IAsyncDisposable
     }
 
     [Fact]
+    public void The_shipped_settings_keep_framework_request_logs_out()
+    {
+        // appsettings.json, as published next to the app: without these, every health probe logs request lines.
+        var settings = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: false).Build();
+
+        Assert.Equal("Warning", settings["Serilog:MinimumLevel:Override:Microsoft"]);
+        Assert.Equal("Warning", settings["Serilog:MinimumLevel:Override:System"]);
+        Assert.Equal("Information", settings["Serilog:MinimumLevel:Override:GitHubDiscordPresence"]);
+    }
+
+    [Fact]
     public void No_endpoint_means_no_export()
     {
         var t = TelemetryOptions.FromConfiguration(new ConfigurationBuilder().Build(), new TestEnvironment());

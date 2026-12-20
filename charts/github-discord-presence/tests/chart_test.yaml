@@ -118,6 +118,7 @@ tests:
     template: templates/deployment.yaml
     set:
       telemetry.endpoint: http://otel-collector.opentelemetry.svc.cluster.local:4317
+      networkPolicy.telemetryTo: [{ namespaceSelector: {} }]
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -125,6 +126,14 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: { name: OTEL_EXPORTER_OTLP_PROTOCOL, value: grpc }
+
+  - it: refuses an endpoint the NetworkPolicy would block
+    template: templates/networkpolicy.yaml
+    set:
+      telemetry.endpoint: http://otel-collector.opentelemetry.svc.cluster.local:4317
+    asserts:
+      - failedTemplate:
+          errorMessage: telemetry.endpoint is set but networkPolicy.telemetryTo is empty, so every export would be dropped; name the collector there
 
   - it: lets out to the collector when it is named
     template: templates/networkpolicy.yaml
