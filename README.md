@@ -18,12 +18,12 @@ The presence rotates every 20 seconds through:
 
 Discord's timer counts from your latest push or merge, the same on every card, so it keeps counting while they rotate.
 The top line links to your GitHub profile and the bottom one to what it names (public only): the newest commit of the
-latest push, the most active repository, or the merged pull request. Each card's first button opens the same thing. The server member list shows the top line instead of "Playing <app>".
+latest push, the most active repository, or the merged pull request. On public cards the first button opens the same thing. The server member list shows the top line instead of "Playing <app>".
 
 **Links on Discord's phone app are one line off.** The app sets Discord's documented fields: `details_url` on the
 top line, `state_url` on the bottom. Discord's desktop app and website follow them. The phone app (seen on iPhone,
-December 2026) moves each link up a line: the app name opens the profile, the top line opens the repository, and the
-bottom line opens nothing. Nothing in the app can correct it, since there is no field for the name line.
+December 2026) moves each link up a line: the app name opens the profile, the top line opens what the bottom line
+names, and the bottom line opens nothing. Nothing in the app can correct it, since there is no field for the name line.
 
 **Private repositories are never named, linked or pictured.** They show as "a private repo", with a generic picture
 and no repository button. A day with no pushes or merges clears the presence.
