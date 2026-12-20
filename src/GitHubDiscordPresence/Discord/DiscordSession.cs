@@ -169,18 +169,30 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
 
         var card = _desired;
         var activity = new DiscordHandle();
-        var assets = new DiscordHandle();
         Native.Discord_Activity_Init(&activity);
-        Native.Discord_Activity_SetType(&activity, Native.ActivityTypePlaying);
-        Native.WithString(&activity, card.Details, &Native.Discord_Activity_SetDetails);
-        Native.WithString(&activity, card.State, &Native.Discord_Activity_SetState);
+        BuildActivity(&activity, card);
+
+        var callbackState = GCHandle.Alloc(this);
+        Native.Discord_Client_UpdateRichPresence(_client, &activity, &OnPresenceUpdated, &FreeHandle, GCHandle.ToIntPtr(callbackState));
+        Native.Discord_Activity_Drop(&activity);
+        _shown = card;
+        _cleared = false;
+    }
+
+    /// <summary>Fills an initialised activity with everything a card says: every SDK setter the presence uses.</summary>
+    private static void BuildActivity(DiscordHandle* activity, PresenceCard card)
+    {
+        var assets = new DiscordHandle();
+        Native.Discord_Activity_SetType(activity, Native.ActivityTypePlaying);
+        Native.WithString(activity, card.Details, &Native.Discord_Activity_SetDetails);
+        Native.WithString(activity, card.State, &Native.Discord_Activity_SetState);
         if (card.DetailsUrl is not null)
-            Native.WithString(&activity, card.DetailsUrl, &Native.Discord_Activity_SetDetailsUrl);
+            Native.WithString(activity, card.DetailsUrl, &Native.Discord_Activity_SetDetailsUrl);
         if (card.StateUrl is not null)
-            Native.WithString(&activity, card.StateUrl, &Native.Discord_Activity_SetStateUrl);
+            Native.WithString(activity, card.StateUrl, &Native.Discord_Activity_SetStateUrl);
         // The member list shows the top line ("64 commits · 6 repos · last 24h"), not "Playing <app>".
         var display = Native.StatusDisplayDetails;
-        Native.Discord_Activity_SetStatusDisplayType(&activity, &display);
+        Native.Discord_Activity_SetStatusDisplayType(activity, &display);
 
         Native.Discord_ActivityAssets_Init(&assets);
         if (card.LargeImageUrl is not null)
@@ -191,7 +203,7 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
             Native.WithString(&assets, card.SmallImageUrl, &Native.Discord_ActivityAssets_SetSmallImage);
         if (card.SmallText is not null)
             Native.WithString(&assets, card.SmallText, &Native.Discord_ActivityAssets_SetSmallText);
-        Native.Discord_Activity_SetAssets(&activity, &assets);
+        Native.Discord_Activity_SetAssets(activity, &assets);
 
         if (card.Since is { } since)
         {
@@ -199,7 +211,7 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
             var timestamps = new DiscordHandle();
             Native.Discord_ActivityTimestamps_Init(&timestamps);
             Native.Discord_ActivityTimestamps_SetStart(&timestamps, (ulong)since.ToUnixTimeMilliseconds());
-            Native.Discord_Activity_SetTimestamps(&activity, &timestamps);
+            Native.Discord_Activity_SetTimestamps(activity, &timestamps);
             Native.Discord_ActivityTimestamps_Drop(&timestamps);
         }
         Native.Discord_ActivityAssets_Drop(&assets);
@@ -210,15 +222,9 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
             Native.Discord_ActivityButton_Init(&button);
             Native.WithString(&button, b.Label, &Native.Discord_ActivityButton_SetLabel);
             Native.WithString(&button, b.Url, &Native.Discord_ActivityButton_SetUrl);
-            Native.Discord_Activity_AddButton(&activity, &button);
+            Native.Discord_Activity_AddButton(activity, &button);
             Native.Discord_ActivityButton_Drop(&button);
         }
-
-        var callbackState = GCHandle.Alloc(this);
-        Native.Discord_Client_UpdateRichPresence(_client, &activity, &OnPresenceUpdated, &FreeHandle, GCHandle.ToIntPtr(callbackState));
-        Native.Discord_Activity_Drop(&activity);
-        _shown = card;
-        _cleared = false;
     }
 
     private void PresenceUpdated(bool ok, string text)
@@ -267,7 +273,10 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
     {
     }
 
-    /// <summary>Loads the SDK and makes and drops a client, without connecting: the image's smoke test.</summary>
+    /// <summary>
+    /// Loads the SDK, makes and drops a client without connecting, and builds a card with every field set, so each
+    /// SDK function the presence calls is found in the library: the image's smoke test.
+    /// </summary>
     public static void SelfTest(ulong applicationId)
     {
         var client = new DiscordHandle();
@@ -275,6 +284,18 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
         Native.Discord_Client_SetApplicationId(&client, applicationId);
         Native.Discord_RunCallbacks();
         Native.Discord_Client_Drop(&client);
+
+        var card = new PresenceCard("details", "state", "https://example.com/large.png", "large", [new PresenceButton("label", "https://example.com")], DateTimeOffset.UnixEpoch)
+        {
+            DetailsUrl = "https://example.com/details",
+            StateUrl = "https://example.com/state",
+            SmallImageUrl = "https://example.com/small.png",
+            SmallText = "small",
+        };
+        var activity = new DiscordHandle();
+        Native.Discord_Activity_Init(&activity);
+        BuildActivity(&activity, card);
+        Native.Discord_Activity_Drop(&activity);
     }
 
     public void Dispose()

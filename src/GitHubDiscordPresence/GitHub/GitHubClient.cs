@@ -32,6 +32,10 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
 
     private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, DateTimeOffset Until)> _repoInfo = [];
     private readonly Dictionary<string, DateTimeOffset> _unreadableUntil = [];
+    private readonly HashSet<string> _warnedCi = [];
+
+    /// <summary>Check runs read for one commit at most (10 pages of 100).</summary>
+    private const int MaxCheckRunPages = 10;
 
     /// <summary>Applies the token and the headers GitHub asks API clients to send.</summary>
     public static void Configure(HttpClient http, string token)
@@ -128,15 +132,18 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
     }
 
     /// <summary>
-    /// The CI result of the user's most recently updated pull request, open or merged, in any repository: its head
-    /// commit's check runs and commit statuses. Null when they have no pull request or it has no CI.
+    /// The CI result of the user's most recently updated pull request, open or merged (one closed without merging is
+    /// passed over), in any repository: its head commit's check runs and commit statuses. Null when they have no such
+    /// pull request or it has no CI.
     /// </summary>
     public async Task<CiStatus?> GetLatestPullRequestCiAsync(string login, CancellationToken ct)
     {
         var q = $"is:pr author:{login}";
-        using var search = await GetJsonAsync($"search/issues?q={Uri.EscapeDataString(q)}&sort=updated&order=desc&per_page=1", ct)
+        using var search = await GetJsonAsync($"search/issues?q={Uri.EscapeDataString(q)}&sort=updated&order=desc&per_page=10", ct)
             ?? throw new HttpRequestException("search returned nothing");
-        var item = search.RootElement.GetProperty("items").EnumerateArray().FirstOrDefault();
+        var item = search.RootElement.GetProperty("items").EnumerateArray().FirstOrDefault(i =>
+            i.GetProperty("state").GetString() == "open"
+            || (i.TryGetProperty("pull_request", out var p) && p.TryGetProperty("merged_at", out var m) && m.ValueKind == JsonValueKind.String));
         if (item.ValueKind != JsonValueKind.Object)
             return null;
         var repo = item.GetProperty("repository_url").GetString()!.Split("/repos/")[1];
@@ -145,12 +152,14 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
         using var pull = await GetJsonAsync($"repos/{repo}/pulls/{number}", ct);
         var sha = pull?.RootElement.GetProperty("head").GetProperty("sha").GetString();
         if (sha is null)
+        {
+            WarnOnce("pull requests", repo);
             return null;
-        using var checks = await GetJsonAsync($"repos/{repo}/commits/{sha}/check-runs?per_page=100", ct);
+        }
+        var runs = await CheckRunsAsync(repo, sha, ct);
         using var combined = await GetJsonAsync($"repos/{repo}/commits/{sha}/status", ct);
-        var runs = checks?.RootElement.GetProperty("check_runs").EnumerateArray()
-            .Select(c => (c.GetProperty("status").GetString() ?? "", c.TryGetProperty("conclusion", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null))
-            .ToList() ?? [];
+        if (combined is null)
+            WarnOnce("commit statuses", repo);
         // The combined status reads "pending" when there are no statuses at all: only the individual ones count.
         var statuses = combined?.RootElement.GetProperty("statuses").EnumerateArray()
             .Select(s => s.GetProperty("state").GetString() ?? "").ToList() ?? [];
@@ -160,6 +169,41 @@ public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger 
         // A repository we can't read is treated as private: nothing of it is shown.
         var info = await RepoInfoAsync(repo, ct) ?? (IsPrivate: true, AvatarUrl: (string?)null);
         return new CiStatus(state, repo, !info.IsPrivate, info.AvatarUrl, number);
+    }
+
+    /// <summary>Every check run of a commit, a page of 100 at a time (a big matrix build has more than one page).</summary>
+    private async Task<List<(string Status, string? Conclusion)>> CheckRunsAsync(string repo, string sha, CancellationToken ct)
+    {
+        var runs = new List<(string Status, string? Conclusion)>();
+        for (var page = 1; page <= MaxCheckRunPages; page++)
+        {
+            using var doc = await GetJsonAsync($"repos/{repo}/commits/{sha}/check-runs?per_page={PageSize}&page={page}", ct);
+            if (doc is null)
+            {
+                WarnOnce("check runs", repo);
+                break;
+            }
+            var batch = doc.RootElement.GetProperty("check_runs").EnumerateArray()
+                .Select(c => (c.GetProperty("status").GetString() ?? "",
+                    c.TryGetProperty("conclusion", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null))
+                .ToList();
+            runs.AddRange(batch);
+            var total = doc.RootElement.TryGetProperty("total_count", out var t) ? t.GetInt32() : runs.Count;
+            if (batch.Count < PageSize || runs.Count >= total)
+                break;
+        }
+        return runs;
+    }
+
+    /// <summary>
+    /// Once per kind: a CI read the token isn't allowed (a fine-grained token without Checks, Commit statuses or Pull
+    /// requests read), so the icon may be missing or not tell the whole story for private repositories.
+    /// </summary>
+    private void WarnOnce(string what, string repo)
+    {
+        if (_warnedCi.Add(what))
+            _logger.LogWarning("Can't read the {What} of {Repo}'s latest pull request; the CI icon may be missing or incomplete " +
+                "(a fine-grained token needs Pull requests, Checks and Commit statuses read)", what, repo);
     }
 
     /// <summary>

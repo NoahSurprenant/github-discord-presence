@@ -14,7 +14,11 @@ public sealed class PresenceOptions
     /// <summary>How long each card shows before the next.</summary>
     public TimeSpan Rotation { get; set; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>Time between GitHub polls: one repository list and one search each, plus the activity of repositories with a new push.</summary>
+    /// <summary>
+    /// Time between GitHub polls. Each is the repository list, two searches (merged pull requests, the latest pull
+    /// request for the CI icon; GitHub allows 30 searches a minute), that pull request and its CI (3+ calls), and the
+    /// activity of repositories with a new push.
+    /// </summary>
     public TimeSpan MinimumPoll { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>The image shown for a private repository instead of its owner's avatar.</summary>

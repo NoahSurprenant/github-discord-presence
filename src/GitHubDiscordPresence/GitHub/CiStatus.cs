@@ -20,10 +20,11 @@ public sealed record CiStatus(CiState State, string RepoName, bool IsPublic, str
     {
         var checks = checkRuns.ToList();
         var states = statuses.ToList();
-        if (checks.Any(c => c.Conclusion is "failure" or "timed_out" or "action_required" or "startup_failure")
+        if (checks.Any(c => c.Conclusion is "failure" or "timed_out" or "startup_failure")
             || states.Any(s => s is "failure" or "error"))
             return CiState.Failing;
-        if (checks.Any(c => c.Status != "completed") || states.Any(s => s == "pending"))
+        // action_required: waiting for someone's approval, not failed.
+        if (checks.Any(c => c.Status != "completed" || c.Conclusion == "action_required") || states.Any(s => s == "pending"))
             return CiState.Running;
         if (checks.Any(c => c.Conclusion == "success") || states.Any(s => s == "success"))
             return CiState.Passing;
