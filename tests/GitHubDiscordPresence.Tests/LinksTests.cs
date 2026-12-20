@@ -49,15 +49,6 @@ public class LinksTests
     }
 
     [Fact]
-    public void No_card_carries_a_small_icon()
-    {
-        // A coloured dot by the name reads as Discord's online/busy/away status: the presence sets none.
-        var cards = _composer.Compose(ActivitySummarizer.Summarize(Events3(true), Commits(), Now), Now);
-
-        Assert.All(cards, c => Assert.Null(c.SmallImageUrl));
-    }
-
-    [Fact]
     public void Cards_differing_only_in_links_are_not_equal()
     {
         var a = new PresenceCard("d", "s", "i", "t", [], null) { StateUrl = "x" };

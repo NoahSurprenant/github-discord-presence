@@ -44,7 +44,6 @@ public sealed class PresenceLoop(
     private TokenSetup? _setup;
     private PresenceComposer? _composer;
     private ActivitySummary? _summary;
-    private CiStatus? _ci;
     private DateTimeOffset _nextLogin = DateTimeOffset.MinValue;
     private DateTimeOffset _nextPoll = DateTimeOffset.MinValue;
     private DateTimeOffset _nextRefresh = DateTimeOffset.MinValue;
@@ -75,7 +74,7 @@ public sealed class PresenceLoop(
             await PollAsync(now, ct);
 
         // Composed every turn from the last summary: the cards rotate between polls.
-        IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow(), _ci);
+        IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow());
         display.Show(cards.Count == 0 ? null : cards[_turn++ % cards.Count]);
     }
 
@@ -130,19 +129,6 @@ public sealed class PresenceLoop(
         }
     }
 
-    /// <summary>The CI result of the latest pull request; if it can't be read this time, the last one stays.</summary>
-    private async Task ReadCiAsync(CancellationToken ct)
-    {
-        try
-        {
-            _ci = await github.GetLatestPullRequestCiAsync(_login!, ct);
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
-            logger.LogWarning(e, "Reading the latest pull request's CI failed; keeping the last result");
-        }
-    }
-
     private async Task PollAsync(DateTimeOffset now, CancellationToken ct)
     {
         // Each poll is a trace; its GitHub calls are HTTP client spans under it.
@@ -156,7 +142,6 @@ public sealed class PresenceLoop(
             _summary = ActivitySummarizer.Summarize(events, counted, now);
             _nextPoll = now + options.MinimumPoll;
             status?.PollSucceeded(_summary);
-            await ReadCiAsync(ct);
             trace?.SetTag("presence.pushes", _summary.Pushes);
             trace?.SetTag("presence.commits", _summary.Commits);
         }
