@@ -223,7 +223,7 @@ public class GitHubTests
         var isPrivate = false;
         var (client, _) = Make(r => Path(r) == "/search/issues"
             ? FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("someone/upstream", 3, "2026-12-19T18:00:00Z")) + "}")
-            : FakeHttp.Json($$"""{"private":{{(isPrivate ? "true" : "false")}},"owner":{"avatar_url":"a"}}"""));
+            : FakeHttp.Json("{\"private\":" + (isPrivate ? "true" : "false") + ",\"owner\":{\"avatar_url\":\"a\"}}"));
 
         Assert.True((await client.SearchMergedPullRequestsAsync("me", Since, default)).Single().IsPublic);
         isPrivate = true;
