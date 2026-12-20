@@ -47,13 +47,24 @@ spec:
               value: {{ $appId | quote }}
             - name: Presence__DataDirectory
               value: /data
-            - name: Presence__SignInMarker
-              value: /tmp/discord-sign-in-needed
             - name: Presence__Rotation
               value: {{ printf "%02d:%02d:%02d" (div $rotation 3600) (div (mod $rotation 3600) 60) (mod $rotation 60) | quote }}
             {{- with .Values.privateImageUrl }}
             - name: Presence__PrivateImageUrl
               value: {{ . | quote }}
+            {{- end }}
+            - name: HealthChecks__MaxAllocatedMegabytes
+              value: {{ .Values.healthChecks.maxAllocatedMegabytes | quote }}
+            # Telemetry (logs, metrics, traces) over OTLP; no endpoint, no export.
+            - name: OTEL_SERVICE_NAME
+              value: {{ .Values.telemetry.serviceName | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ printf "deployment.environment.name=%s" .Values.telemetry.environment | quote }}
+            {{- with .Values.telemetry.endpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: {{ $.Values.telemetry.protocol | quote }}
             {{- end }}
             - name: GITHUB_TOKEN
               valueFrom:
@@ -63,11 +74,20 @@ spec:
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          # Not ready while a Discord sign-in waits for the owner's approval (the app writes the link to this file), so
-          # the cluster can alert on it instead of the link sitting in the log.
+          ports:
+            - name: http
+              containerPort: 8080
+          # /health/live answers while the process runs; /health/ready fails while a Discord sign-in waits for the
+          # owner's approval, so the cluster can alert on it instead of the link sitting in the log.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 30
           readinessProbe:
-            exec:
-              command: [/bin/sh, -c, test ! -e /tmp/discord-sign-in-needed]
+            httpGet: { path: /health/ready, port: http }
             periodSeconds: 30
           {{- with .Values.resources }}
           resources:

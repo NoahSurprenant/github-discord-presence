@@ -17,12 +17,6 @@ public sealed class PresenceOptions
     /// <summary>Time between GitHub polls: one repository list and one search each, plus the activity of repositories with a new push.</summary>
     public TimeSpan MinimumPoll { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>
-    /// A file that exists while a Discord sign-in waits for approval (holding its link), for a readiness probe; none
-    /// if empty. A leftover one (a restart mid-sign-in) is removed at start.
-    /// </summary>
-    public string? SignInMarker { get; set; }
-
     /// <summary>The image shown for a private repository instead of its owner's avatar.</summary>
     public string PrivateImageUrl { get; set; } = "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png";
 }

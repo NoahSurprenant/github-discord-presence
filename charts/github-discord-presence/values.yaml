@@ -57,8 +57,24 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+# Logs, metrics and traces over OTLP to a collector (README, "Telemetry"). No endpoint: nothing is exported; the logs
+# still go to stdout as compact JSON.
+telemetry:
+  endpoint: ""
+  # grpc (port 4317) or http/protobuf (4318)
+  protocol: grpc
+  serviceName: github-discord-presence
+  environment: prod
+
+healthChecks:
+  # /health reports Degraded above this much managed memory: about 75% of resources.limits.memory.
+  maxAllocatedMegabytes: 192
+
 networkPolicy:
   enabled: true
+  # Where the OTLP collector is (telemetry.endpoint), as NetworkPolicy peers; empty: no rule.
+  telemetryTo: []
+  telemetryPorts: [4317, 4318]
   # Where DNS is; the default fits most clusters' kube-dns / CoreDNS.
   dns:
     to:

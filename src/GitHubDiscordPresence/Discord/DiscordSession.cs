@@ -34,8 +34,12 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
 
     private volatile ClientStatus _status = ClientStatus.Disconnected;
 
-    public DiscordSession(ulong applicationId, ILogger<DiscordSession> logger, TimeProvider time)
+    private readonly GitHubDiscordPresence.Telemetry.PresenceStatus? _presenceStatus;
+
+    public DiscordSession(ulong applicationId, ILogger<DiscordSession> logger, TimeProvider time,
+        GitHubDiscordPresence.Telemetry.PresenceStatus? presenceStatus = null)
     {
+        _presenceStatus = presenceStatus;
         _applicationId = applicationId;
         _logger = logger;
         _time = time;
@@ -127,6 +131,7 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
     private void StatusChanged(ClientStatus status, int error, int detail)
     {
         _status = status;
+        _presenceStatus?.DiscordStatusChanged(status.ToString(), status == ClientStatus.Ready);
         if (error != 0)
             _logger.LogWarning("Discord client {Status}, error {Error} ({Detail})", status, error, detail);
         else
