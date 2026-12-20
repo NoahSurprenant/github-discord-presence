@@ -26,7 +26,7 @@ public sealed class PresenceLoop(
     string githubToken,
     GitHubClient github,
     CommitCounter commits,
-    PrivateRepoActivity privateRepos,
+    ActivitySource activity,
     DiscordAuth auth,
     TokenStore store,
     IPresenceDisplay display,
@@ -118,9 +118,7 @@ public sealed class PresenceLoop(
                 logger.LogWarning("{Warning}", warning);
             _login = login;
             _composer = new PresenceComposer(login, options.PrivateImageUrl);
-            logger.LogInformation(
-                "Showing GitHub activity of {Login} ({Kind} token; private activity from {Source})", login, _setup.Kind,
-                _setup.ReadPrivateRepoActivity ? "each private repository" : "the timeline");
+            logger.LogInformation("Showing GitHub activity of {Login} ({Kind} token)", login, _setup.Kind);
         }
         // A rejected token is a setup error, not an outage: it stops the service with the reason.
         catch (Exception e) when (e is not TokenRejectedException && !ct.IsCancellationRequested)
@@ -130,34 +128,16 @@ public sealed class PresenceLoop(
         }
     }
 
-    /// <summary>The private repositories' events; if they can't be read this time, none (the public ones still show).</summary>
-    private async Task<IReadOnlyList<GitHubEvent>> ReadPrivateRepoActivityAsync(CancellationToken ct)
-    {
-        try
-        {
-            return await privateRepos.GetAsync(_login!, ct);
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
-            logger.LogWarning(e, "Reading the private repositories' activity failed; showing public activity this time");
-            return [];
-        }
-    }
-
     private async Task PollAsync(DateTimeOffset now, CancellationToken ct)
     {
         try
         {
             var since = now - ActivitySummarizer.Window;
-            var page = await github.GetEventsAsync(_login!, since, ct);
-            IReadOnlyList<GitHubEvent> events = page.Events;
-            if (_setup!.ReadPrivateRepoActivity)
-                events = [.. events, .. await ReadPrivateRepoActivityAsync(ct)];
+            var events = await activity.GetAsync(_login!, since, _setup!.Kind, ct);
             var pushes = events.Where(e => e.Push is not null && e.CreatedAt > since);
             var counted = await commits.CountAsync(pushes, _login!, ct);
             _summary = ActivitySummarizer.Summarize(events, counted, now);
-            var wait = page.PollInterval is { } p && p > options.MinimumPoll ? p : options.MinimumPoll;
-            _nextPoll = now + wait;
+            _nextPoll = now + options.MinimumPoll;
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {

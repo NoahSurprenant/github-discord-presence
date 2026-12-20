@@ -10,14 +10,17 @@ namespace GitHubDiscordPresence.GitHub;
 /// </summary>
 public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> logger)
 {
-    private readonly Dictionary<long, IReadOnlyCollection<string>> _byPush = [];
+    private readonly Dictionary<long, IReadOnlyCollection<string>?> _byPush = [];
     private readonly Dictionary<string, string?> _defaultBranches = [];
 
-    /// <summary>The user's commit SHAs per push, for every push given; pushes that can't be read count none.</summary>
-    public async Task<IReadOnlyDictionary<long, IReadOnlyCollection<string>>> CountAsync(
+    /// <summary>
+    /// The user's commit SHAs per push, for every push given: empty when none of its commits are theirs (a bot's push
+    /// under their account), null when GitHub can't say (a branch force-pushed or deleted since, or no permission).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<long, IReadOnlyCollection<string>?>> CountAsync(
         IEnumerable<GitHubEvent> pushes, string login, CancellationToken ct)
     {
-        var result = new Dictionary<long, IReadOnlyCollection<string>>();
+        var result = new Dictionary<long, IReadOnlyCollection<string>?>();
         foreach (var e in pushes)
         {
             if (e.Push is not { } push)
@@ -35,7 +38,7 @@ public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> lo
         return result;
     }
 
-    private async Task<IReadOnlyCollection<string>> ReadAsync(string repo, PushPayload push, string login, CancellationToken ct)
+    private async Task<IReadOnlyCollection<string>?> ReadAsync(string repo, PushPayload push, string login, CancellationToken ct)
     {
         IReadOnlyList<(string Sha, string? Author)>? commits;
         if (!push.CreatesBranch)
@@ -54,8 +57,8 @@ public sealed class CommitCounter(GitHubClient github, ILogger<CommitCounter> lo
 
         if (commits is null)
         {
-            logger.LogDebug("Push {PushId} can no longer be compared; counting no commits", push.PushId);
-            return [];
+            logger.LogDebug("Push {PushId} can't be compared; its commits are unknown", push.PushId);
+            return null;
         }
         return commits
             .Where(c => string.Equals(c.Author, login, StringComparison.OrdinalIgnoreCase))

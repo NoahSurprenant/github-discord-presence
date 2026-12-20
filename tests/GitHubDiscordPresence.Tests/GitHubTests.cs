@@ -16,87 +16,90 @@ public class GitHubTests
         return (new GitHubClient(http), fake);
     }
 
+    private static string Path(HttpRequestMessage r) => r.RequestUri!.AbsolutePath;
+
     [Fact]
-    public async Task An_unchanged_timeline_is_asked_for_by_ETag_and_kept()
+    public async Task Repositories_are_listed_by_last_push_until_they_fall_out_of_the_window()
     {
-        var calls = 0;
-        var (client, fake) = Make(_ =>
+        var page1 = Enumerable.Range(0, 100).Select(i => Events.RepoJson($"me/r{i}", false, "2026-12-19T10:00:00Z")).ToArray();
+        var page2 = new[]
         {
-            if (calls++ > 0)
-                return new HttpResponseMessage(HttpStatusCode.NotModified) { Headers = { { "X-Poll-Interval", "90" } } };
-            var r = FakeHttp.Json(Events.Array(Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10)));
-            r.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"");
-            r.Headers.Add("X-Poll-Interval", "60");
-            return r;
+            Events.RepoJson("PlayGrifball/GrifballWebApp", false, "2026-12-19T09:00:00Z"),
+            Events.RepoJson("me/old", true, "2026-12-01T09:00:00Z"),
+            Events.RepoJson("me/empty", true, null),
+        };
+        var (client, fake) = Make(r => FakeHttp.Json(Events.Array(r.RequestUri!.Query.Contains("page=1") ? page1 : page2)));
+
+        var repos = await client.GetRecentReposAsync(Since, default);
+
+        Assert.Equal(101, repos.Count); // the old and the never-pushed repositories are left out
+        Assert.Contains(repos, r => r.FullName == "PlayGrifball/GrifballWebApp" && !r.IsPrivate);
+        Assert.Equal(2, fake.Requests.Count);
+        var query = Uri.UnescapeDataString(fake.Requests[0].RequestUri!.Query);
+        Assert.Contains("sort=pushed", query);
+        Assert.Contains("affiliation=owner,collaborator,organization_member", query); // forks, collaborations, organizations
+    }
+
+    [Fact]
+    public async Task Merged_pull_requests_come_from_search_in_any_repository()
+    {
+        var (client, fake) = Make(r => Path(r) switch
+        {
+            "/search/issues" => FakeHttp.Json($$"""{"items":[
+                {{Events.SearchItemJson("someone/upstream", 12, "2026-12-19T18:00:00Z")}},
+                {{Events.SearchItemJson("me/secret", 3, "2026-12-19T17:00:00Z")}},
+                {{Events.SearchItemJson("me/closed", 4, null)}}]}"""),
+            "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/someone"}}"""),
+            "/repos/me/secret" => FakeHttp.Json("""{"private":true,"owner":{"avatar_url":"https://avatars.example/me"}}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         });
 
-        var first = await client.GetEventsAsync("me", Since, default);
-        var second = await client.GetEventsAsync("me", Since, default);
+        var merged = await client.SearchMergedPullRequestsAsync("me", Since, default);
 
-        Assert.True(first.Changed);
-        Assert.False(second.Changed);
-        Assert.Single(second.Events);
-        Assert.Equal(TimeSpan.FromSeconds(90), second.PollInterval);
-        Assert.Equal("\"v1\"", fake.Requests[1].Headers.IfNoneMatch.Single().ToString());
-        Assert.Equal("Bearer", fake.Requests[0].Headers.Authorization!.Scheme);
+        Assert.Equal(2, merged.Count); // the closed, unmerged one is not a merge
+        Assert.Equal(("someone/upstream", true, 12), (merged[0].RepoName, merged[0].IsPublic, merged[0].PullRequest!.Number));
+        Assert.Equal("https://avatars.example/someone", merged[0].AvatarUrl);
+        Assert.False(merged[1].IsPublic);
+        var q = Uri.UnescapeDataString(fake.Requests[0].RequestUri!.Query);
+        Assert.Contains("is:pr author:me is:merged merged:>=2026-12-18T20:00:00Z", q);
     }
 
     [Fact]
-    public async Task Pages_stop_once_they_reach_past_the_window()
+    public async Task A_merge_in_a_repository_that_cant_be_read_is_treated_as_private()
     {
-        var full = Enumerable.Range(0, 100).Select(i => Events.Other($"{i}", "me/tools", "2026-12-19T10:00:00Z")).ToList();
-        full[^1] = Events.Other("99", "me/tools", "2026-12-18T10:00:00Z");
-        var (client, fake) = Make(_ => FakeHttp.Json(Events.Array([.. full])));
+        var (client, _) = Make(r => Path(r) == "/search/issues"
+            ? FakeHttp.Json($$"""{"items":[{{Events.SearchItemJson("gone/repo", 1, "2026-12-19T18:00:00Z")}}]}""")
+            : new HttpResponseMessage(HttpStatusCode.NotFound));
 
-        var page = await client.GetEventsAsync("me", Since, default);
+        var merged = await client.SearchMergedPullRequestsAsync("me", Since, default);
 
-        Assert.Single(fake.Requests);
-        Assert.Equal(100, page.Events.Count);
+        Assert.False(merged.Single().IsPublic);
     }
 
     [Fact]
-    public async Task A_failed_later_page_does_not_leave_the_new_timeline_behind_a_304()
+    public async Task A_repositorys_activity_is_read_again_only_when_its_last_push_changes()
     {
-        var fresh = Enumerable.Range(0, 100).Select(i => Events.Other($"n{i}", "me/tools", "2026-12-19T19:00:00Z")).ToArray();
-        var call = 0;
-        var (client, _) = Make(r =>
+        var pushedAt = "2026-12-19T19:00:00Z";
+        var (client, fake) = Make(r => Path(r) switch
         {
-            var page2 = r.RequestUri!.Query.Contains("page=2");
-            call++;
-            if (call == 1) // first poll: one old event
-                return WithETag(FakeHttp.Json(Events.Array(Events.Other("old", "me/tools", "2026-12-19T10:00:00Z"))), "\"v1\"");
-            if (call == 2) // second poll, page 1: the new timeline
-                return WithETag(FakeHttp.Json(Events.Array(fresh)), "\"v2\"");
-            if (call == 3) // second poll, page 2 fails
-                return new HttpResponseMessage(HttpStatusCode.BadGateway);
-            // third poll: GitHub answers 304 only to the ETag of what it last sent in full
-            if (!page2 && r.Headers.IfNoneMatch.Any(e => e.Tag == "\"v2\""))
-                return new HttpResponseMessage(HttpStatusCode.NotModified);
-            return page2 ? FakeHttp.Json("[]") : WithETag(FakeHttp.Json(Events.Array(fresh)), "\"v2\"");
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, pushedAt))),
+            "/repos/me/tools/activity" => FakeHttp.Json(Events.Array(
+                Events.ActivityJson(1, "push", "2026-12-19T19:00:00Z"), Events.ActivityJson(2, "pr_merge", "2026-12-19T18:00:00Z"))),
+            "/search/issues" => FakeHttp.Json("""{"items":[]}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         });
+        var source = new ActivitySource(client, NullLogger<ActivitySource>.Instance);
+        int ActivityCalls() => fake.Requests.Count(r => Path(r).EndsWith("/activity"));
 
-        await client.GetEventsAsync("me", Since, default);
-        await Assert.ThrowsAsync<HttpRequestException>(() => client.GetEventsAsync("me", Since, default));
-        var third = await client.GetEventsAsync("me", Since, default);
+        var first = await source.GetAsync("me", Since, TokenKind.Classic, default);
+        await source.GetAsync("me", Since, TokenKind.Classic, default);
+        Assert.Equal(1, ActivityCalls());
+        pushedAt = "2026-12-19T19:30:00Z";
+        await source.GetAsync("me", Since, TokenKind.Classic, default);
 
-        Assert.Equal(100, third.Events.Count);
-    }
-
-    private static HttpResponseMessage WithETag(HttpResponseMessage r, string etag)
-    {
-        r.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue(etag);
-        return r;
-    }
-
-    [Fact]
-    public async Task A_compare_is_not_cut_to_one_page()
-    {
-        var (client, fake) = Make(_ => FakeHttp.Json("""{"commits":[]}"""));
-
-        await client.CompareAsync("me/tools", "a", "b", default);
-
-        // per_page pages the compare's commits (at most 100 a page); without it the response lists up to 250.
-        Assert.DoesNotContain("per_page", fake.Requests[0].RequestUri!.Query);
+        Assert.Equal(2, ActivityCalls());
+        Assert.Single(first); // the push; the merge comes from search
+        Assert.Contains("actor=me", fake.Requests.First(r => Path(r).EndsWith("/activity")).RequestUri!.Query);
     }
 
     [Fact]
@@ -110,24 +113,26 @@ public class GitHubTests
               {"sha":"d","author":{"login":"me"}}]}
             """));
         var counter = new CommitCounter(client, NullLogger<CommitCounter>.Instance);
-        var push = Parse(Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10, before: "old", head: "new"));
+        var push = Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10, before: "old", head: "new");
 
         var result = await counter.CountAsync([push], "me", default);
         await counter.CountAsync([push], "me", default);
 
-        Assert.Equal(new[] { "a", "d" }, result[10].Order());
+        Assert.Equal(new[] { "a", "d" }, result[10]!.Order());
         Assert.Single(fake.Requests); // a push never changes: asked once
         Assert.Equal("/repos/me/tools/compare/old...new", fake.Requests[0].RequestUri!.AbsolutePath);
+        // per_page pages the compare's commits (at most 100 a page); without it the response lists up to 250.
+        Assert.DoesNotContain("per_page", fake.Requests[0].RequestUri!.Query);
     }
 
     [Fact]
     public async Task A_new_branch_is_compared_with_the_default_branch()
     {
-        var (client, fake) = Make(r => r.RequestUri!.AbsolutePath == "/repos/me/tools"
+        var (client, fake) = Make(r => Path(r) == "/repos/me/tools"
             ? FakeHttp.Json("""{"default_branch":"master"}""")
             : FakeHttp.Json("""{"commits":[{"sha":"a","author":{"login":"me"}}]}"""));
         var counter = new CommitCounter(client, NullLogger<CommitCounter>.Instance);
-        var push = Parse(Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10, before: new string('0', 40), head: "new"));
+        var push = Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10, before: new string('0', 40), head: "new");
 
         var result = await counter.CountAsync([push], "me", default);
 
@@ -136,15 +141,14 @@ public class GitHubTests
     }
 
     [Fact]
-    public async Task A_push_that_can_no_longer_be_compared_counts_nothing()
+    public async Task A_push_that_cant_be_compared_has_unknown_commits_not_none()
     {
         var (client, _) = Make(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
         var counter = new CommitCounter(client, NullLogger<CommitCounter>.Instance);
-        var push = Parse(Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10));
 
-        var result = await counter.CountAsync([push], "me", default);
+        var result = await counter.CountAsync([Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10)], "me", default);
 
-        Assert.Empty(result[10]);
+        Assert.Null(result[10]);
     }
 
     [Fact]
@@ -155,13 +159,13 @@ public class GitHubTests
             ? new HttpResponseMessage(HttpStatusCode.BadGateway)
             : FakeHttp.Json("""{"commits":[{"sha":"a","author":{"login":"me"}}]}"""));
         var counter = new CommitCounter(client, NullLogger<CommitCounter>.Instance);
-        var push = Parse(Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10));
+        var push = Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10);
 
         await Assert.ThrowsAsync<HttpRequestException>(() => counter.CountAsync([push], "me", default));
         fail = false;
         var result = await counter.CountAsync([push], "me", default);
 
-        Assert.Single(result[10]);
+        Assert.Single(result[10]!);
     }
 
     [Fact]
@@ -189,7 +193,7 @@ public class GitHubTests
     }
 
     [Fact]
-    public async Task A_missing_permission_counts_nothing_but_the_rate_limit_still_fails()
+    public async Task A_missing_permission_counts_as_unreadable_but_the_rate_limit_still_fails()
     {
         var limited = false;
         var (client, _) = Make(_ =>
@@ -204,6 +208,4 @@ public class GitHubTests
         limited = true;
         await Assert.ThrowsAsync<HttpRequestException>(() => client.CompareAsync("me/secret", "a", "b", default));
     }
-
-    private static GitHubEvent Parse(string json) => GitHubEvent.Parse(System.Text.Json.JsonDocument.Parse(json).RootElement);
 }

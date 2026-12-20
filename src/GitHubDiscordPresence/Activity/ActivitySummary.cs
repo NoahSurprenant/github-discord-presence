@@ -44,19 +44,23 @@ public static class ActivitySummarizer
     /// </summary>
     public static ActivitySummary Summarize(
         IEnumerable<GitHubEvent> events,
-        IReadOnlyDictionary<long, IReadOnlyCollection<string>> commitsByPush,
+        IReadOnlyDictionary<long, IReadOnlyCollection<string>?> commitsByPush,
         DateTimeOffset now)
     {
         var since = now - Window;
         var recent = events.Where(e => e.CreatedAt > since && e.CreatedAt <= now).OrderByDescending(e => e.CreatedAt).ToList();
-        var pushes = recent.Where(e => e.Push is not null).ToList();
+        // A push counts only if some of its commits are the user's, or if GitHub can't say: a bot pushing under the
+        // user's account (ArgoCD Image Updater's digest bumps) isn't their work.
+        var pushes = recent
+            .Where(e => e.Push is not null && (!commitsByPush.TryGetValue(e.Push.PushId, out var shas) || shas is null || shas.Count > 0))
+            .ToList();
         var merges = recent.Where(e => e.PullRequest?.IsMerge == true).ToList();
 
         var commitsByRepo = pushes
             .GroupBy(e => e.RepoName)
-            .Select(g => (Latest: g.First(), Shas: g.SelectMany(e => commitsByPush.GetValueOrDefault(e.Push!.PushId, [])).ToHashSet()))
+            .Select(g => (Latest: g.First(), Shas: g.SelectMany(e => (commitsByPush.GetValueOrDefault(e.Push!.PushId) ?? [])).ToHashSet()))
             .ToList();
-        var commits = pushes.SelectMany(e => commitsByPush.GetValueOrDefault(e.Push!.PushId, [])).Distinct().Count();
+        var commits = pushes.SelectMany(e => (commitsByPush.GetValueOrDefault(e.Push!.PushId) ?? [])).Distinct().Count();
 
         // Most commits; on a tie, the repository pushed to last.
         var top = commitsByRepo

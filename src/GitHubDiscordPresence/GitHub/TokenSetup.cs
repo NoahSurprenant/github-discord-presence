@@ -13,15 +13,16 @@ public enum TokenKind
 }
 
 /// <summary>
-/// How private activity is found with this token, and what is wrong with the token's setup.
+/// The token's kind and what is wrong with its setup. Either kind works the same way (repositories' activity and
+/// search); what differs is what it can see:
 /// <list type="bullet">
-/// <item>A classic token with <c>repo</c>: the user's timeline includes private repositories' events.</item>
-/// <item>A classic token without <c>repo</c>: public activity only (warned).</item>
-/// <item>A fine-grained token: GitHub never puts private events in its timeline, whatever its permissions, so each of
-/// the user's private repositories' activity is read instead (Metadata: read; Contents: read to count commits).</item>
+/// <item>A classic token with <c>repo</c>: every repository the user can push to, private and organizations' too.</item>
+/// <item>A classic token without <c>repo</c>: public repositories only (warned).</item>
+/// <item>A fine-grained token: its one owner's repositories it was given (Metadata: read; Contents: read to count
+/// commits); others only where public.</item>
 /// </list>
 /// </summary>
-public sealed record TokenSetup(TokenKind Kind, bool ReadPrivateRepoActivity, IReadOnlyList<string> Warnings)
+public sealed record TokenSetup(TokenKind Kind, IReadOnlyList<string> Warnings)
 {
     public static TokenKind KindOf(string token) =>
         token.StartsWith("github_pat_", StringComparison.Ordinal) ? TokenKind.FineGrained
@@ -33,13 +34,10 @@ public sealed record TokenSetup(TokenKind Kind, bool ReadPrivateRepoActivity, IR
     {
         var kind = KindOf(token);
         var warnings = new List<string>();
-        if (kind == TokenKind.FineGrained)
-            return new TokenSetup(kind, ReadPrivateRepoActivity: true, warnings);
-
         if (kind == TokenKind.Other)
             warnings.Add("GITHUB_TOKEN is neither a classic (ghp_) nor a fine-grained (github_pat_) personal access token; treating it as classic");
-        if (scopes is not null && !scopes.Contains("repo"))
+        if (kind != TokenKind.FineGrained && scopes is not null && !scopes.Contains("repo"))
             warnings.Add("The classic token has no 'repo' scope, so only public activity shows. Add 'repo' to include private repositories (shown only as \"a private repo\"), or use a fine-grained token (see the README)");
-        return new TokenSetup(kind, ReadPrivateRepoActivity: false, warnings);
+        return new TokenSetup(kind, warnings);
     }
 }

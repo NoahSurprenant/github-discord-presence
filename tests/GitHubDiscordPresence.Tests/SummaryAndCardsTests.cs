@@ -1,4 +1,3 @@
-using System.Text.Json;
 using GitHubDiscordPresence.Activity;
 using GitHubDiscordPresence.GitHub;
 using GitHubDiscordPresence.Presence;
@@ -10,11 +9,10 @@ public class SummaryAndCardsTests
     private static readonly DateTimeOffset Now = DateTimeOffset.Parse("2026-12-19T20:00:00Z");
     private readonly PresenceComposer _composer = new("me", "https://images.example/private.png");
 
-    private static List<GitHubEvent> Parse(params string[] events) =>
-        JsonDocument.Parse(Events.Array(events)).RootElement.EnumerateArray().Select(GitHubEvent.Parse).ToList();
+    private static List<GitHubEvent> Parse(params GitHubEvent[] events) => [.. events];
 
-    private static Dictionary<long, IReadOnlyCollection<string>> Commits(params (long Push, string[] Shas)[] pushes) =>
-        pushes.ToDictionary(p => p.Push, p => (IReadOnlyCollection<string>)p.Shas);
+    private static Dictionary<long, IReadOnlyCollection<string>?> Commits(params (long Push, string[]? Shas)[] pushes) =>
+        pushes.ToDictionary(p => p.Push, p => (IReadOnlyCollection<string>?)p.Shas);
 
     [Fact]
     public void Counts_commits_repos_and_the_latest_push_in_the_last_24_hours()
@@ -89,10 +87,23 @@ public class SummaryAndCardsTests
     }
 
     [Fact]
-    public void Pushes_without_commits_of_your_own_are_counted_as_pushes()
+    public void A_push_with_none_of_your_commits_is_a_bots_and_not_shown()
+    {
+        // ArgoCD Image Updater pushes its digest bumps under the owner's account.
+        var events = Parse(
+            Events.Push("2", "me/homelab", false, "2026-12-19T19:55:00Z", 20),
+            Events.Push("1", "me/tools", true, "2026-12-19T18:00:00Z", 10));
+        var summary = ActivitySummarizer.Summarize(events, Commits((20, []), (10, ["a"])), Now);
+
+        Assert.Equal(1, summary.Pushes);
+        Assert.Equal("tools", summary.LatestPush!.Repo.ShortName);
+    }
+
+    [Fact]
+    public void A_push_whose_commits_GitHub_cant_say_still_counts_as_a_push()
     {
         var events = Parse(Events.Push("1", "me/tools", true, "2026-12-19T19:00:00Z", 10));
-        var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((10, [])), Now), Now);
+        var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((10, null)), Now), Now);
 
         Assert.Equal("1 push · last 24h", cards[0].Details);
     }
@@ -113,7 +124,6 @@ public class SummaryAndCardsTests
     public void A_quiet_day_shows_nothing()
     {
         var events = Parse(
-            Events.Other("2", "me/tools", "2026-12-19T19:00:00Z"),
             Events.Push("1", "me/tools", true, "2026-12-17T19:00:00Z", 10));
         var summary = ActivitySummarizer.Summarize(events, Commits((10, ["a"])), Now);
 

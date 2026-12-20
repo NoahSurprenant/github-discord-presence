@@ -1,34 +1,28 @@
+using GitHubDiscordPresence.GitHub;
+
 namespace GitHubDiscordPresence.Tests;
 
-/// <summary>Events API JSON, shaped like the real timeline's.</summary>
+/// <summary>Events as the activity source produces them, and the GitHub JSON it reads them from.</summary>
 internal static class Events
 {
-    public static string Push(string id, string repo, bool isPublic, string at, long pushId, string before = "aaa", string head = "bbb", string? org = null)
-    {
-        var orgPart = org is null ? "" : $$$"""
-            "org":{"login":"{{{org}}}","avatar_url":"https://avatars.example/{{{org}}}"},
-            """;
-        return $$$"""
-            {"id":"{{{id}}}","type":"PushEvent","public":{{{(isPublic ? "true" : "false")}}},"created_at":"{{{at}}}",
-             "actor":{"login":"me","avatar_url":"https://avatars.example/me"},{{{orgPart}}}
-             "repo":{"name":"{{{repo}}}"},
-             "payload":{"repository_id":1,"push_id":{{{pushId}}},"ref":"refs/heads/feature","head":"{{{head}}}","before":"{{{before}}}"}}
-            """;
-    }
+    public static GitHubEvent Push(string id, string repo, bool isPublic, string at, long pushId, string before = "aaa", string head = "bbb", string? org = null) =>
+        new(id, GitHubEvent.PushType, isPublic, repo, DateTimeOffset.Parse(at),
+            $"https://avatars.example/{org ?? repo.Split('/')[0]}", new PushPayload(pushId, "refs/heads/feature", before, head), null);
 
-    public static string Merge(string id, string repo, bool isPublic, string at, int number) =>
-        $$$"""
-        {"id":"{{{id}}}","type":"PullRequestEvent","public":{{{(isPublic ? "true" : "false")}}},"created_at":"{{{at}}}",
-         "actor":{"login":"me","avatar_url":"https://avatars.example/me"},
-         "repo":{"name":"{{{repo}}}"},
-         "payload":{"action":"merged","number":{{{number}}},"pull_request":{"id":1,"number":{{{number}}},"url":"u","head":{},"base":{} } } }
-        """;
+    public static GitHubEvent Merge(string id, string repo, bool isPublic, string at, int number) =>
+        GitHubEvent.MergedPullRequest(repo, isPublic, $"https://avatars.example/{repo.Split('/')[0]}", number, DateTimeOffset.Parse(at));
 
-    public static string Other(string id, string repo, string at) =>
-        $$$"""
-        {"id":"{{{id}}}","type":"WatchEvent","public":true,"created_at":"{{{at}}}",
-         "actor":{"login":"me","avatar_url":"https://avatars.example/me"},"repo":{"name":"{{{repo}}}"},"payload":{"action":"started"}}
-        """;
+    /// <summary>One repository in GET /user/repos.</summary>
+    public static string RepoJson(string fullName, bool isPrivate, string? pushedAt) =>
+        $$$"""{"full_name":"{{{fullName}}}","private":{{{(isPrivate ? "true" : "false")}}},"owner":{"avatar_url":"https://avatars.example/{{{fullName.Split('/')[0]}}}"},"pushed_at":{{{(pushedAt is null ? "null" : $"\"{pushedAt}\"")}}}}""";
 
-    public static string Array(params string[] events) => "[" + string.Join(",", events) + "]";
+    /// <summary>One entry of GET /repos/{repo}/activity.</summary>
+    public static string ActivityJson(long id, string kind, string at, string before = "aaa", string after = "bbb", string @ref = "refs/heads/main") =>
+        $$$"""{"id":{{{id}}},"activity_type":"{{{kind}}}","timestamp":"{{{at}}}","ref":"{{{@ref}}}","before":"{{{before}}}","after":"{{{after}}}","actor":{"login":"me"}}""";
+
+    /// <summary>One merged pull request in GET /search/issues.</summary>
+    public static string SearchItemJson(string repo, int number, string? mergedAt) =>
+        $$$"""{"number":{{{number}}},"repository_url":"https://api.github.com/repos/{{{repo}}}","pull_request":{"merged_at":{{{(mergedAt is null ? "null" : $"\"{mergedAt}\"")}}}}}""";
+
+    public static string Array(params string[] items) => "[" + string.Join(",", items) + "]";
 }

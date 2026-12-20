@@ -38,7 +38,7 @@ builder.Services.AddSingleton(_ =>
     return new GitHubClient(http);
 });
 builder.Services.AddSingleton<CommitCounter>();
-builder.Services.AddSingleton<PrivateRepoActivity>();
+builder.Services.AddSingleton<ActivitySource>();
 
 builder.Services.AddSingleton(sp =>
 {
@@ -65,7 +65,7 @@ builder.Services.AddSingleton(sp => new PresenceLoop(
     githubToken,
     sp.GetRequiredService<GitHubClient>(),
     sp.GetRequiredService<CommitCounter>(),
-    sp.GetRequiredService<PrivateRepoActivity>(),
+    sp.GetRequiredService<ActivitySource>(),
     sp.GetRequiredService<DiscordAuth>(),
     sp.GetRequiredService<TokenStore>(),
     sp.GetRequiredService<IPresenceDisplay>(),

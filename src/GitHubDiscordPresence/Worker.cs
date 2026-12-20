@@ -14,7 +14,7 @@ public sealed class PresenceOptions
     /// <summary>How long each card shows before the next.</summary>
     public TimeSpan Rotation { get; set; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>The least time between GitHub polls; GitHub's X-Poll-Interval wins when it is longer.</summary>
+    /// <summary>Time between GitHub polls: one repository list and one search each, plus the activity of repositories with a new push.</summary>
     public TimeSpan MinimumPoll { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>

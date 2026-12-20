@@ -6,12 +6,11 @@ namespace GitHubDiscordPresence.Tests;
 public class TokenSetupTests
 {
     [Fact]
-    public void A_classic_token_with_repo_reads_private_activity_from_the_timeline()
+    public void A_classic_token_with_repo_has_nothing_to_warn_about()
     {
         var setup = TokenSetup.Evaluate("ghp_abc", new HashSet<string> { "repo", "read:user" });
 
         Assert.Equal(TokenKind.Classic, setup.Kind);
-        Assert.False(setup.ReadPrivateRepoActivity);
         Assert.Empty(setup.Warnings);
     }
 
@@ -24,12 +23,11 @@ public class TokenSetupTests
     }
 
     [Fact]
-    public void A_fine_grained_token_reads_each_private_repository()
+    public void A_fine_grained_token_is_recognised()
     {
         var setup = TokenSetup.Evaluate("github_pat_abc", null);
 
         Assert.Equal(TokenKind.FineGrained, setup.Kind);
-        Assert.True(setup.ReadPrivateRepoActivity);
         Assert.Empty(setup.Warnings);
     }
 
@@ -39,42 +37,42 @@ public class TokenSetupTests
         var setup = TokenSetup.Evaluate("gho_abc", new HashSet<string> { "repo" });
 
         Assert.Equal(TokenKind.Other, setup.Kind);
-        Assert.False(setup.ReadPrivateRepoActivity);
         Assert.Single(setup.Warnings);
     }
 
+    private static readonly RecentRepo Secret = new("me/secret", IsPrivate: true, "https://avatars.example/me", DateTimeOffset.UnixEpoch);
+    private static readonly RecentRepo Tools = new("me/tools", IsPrivate: false, "https://avatars.example/me", DateTimeOffset.UnixEpoch);
+
     [Theory]
-    [InlineData("push", "PushEvent", false)]
-    [InlineData("force_push", "PushEvent", false)]
-    [InlineData("branch_creation", "PushEvent", true)]
-    [InlineData("pr_merge", "PullRequestEvent", false)]
-    public void Repository_activity_becomes_private_timeline_events(string kind, string type, bool newBranch)
+    [InlineData("push", false)]
+    [InlineData("force_push", false)]
+    [InlineData("branch_creation", true)]
+    public void Repository_activity_becomes_pushes(string kind, bool newBranch)
     {
-        var before = newBranch ? new string('0', 40) : "aaa";
-        var json = $$"""{"id":7,"before":"{{before}}","after":"bbb","ref":"refs/heads/main","timestamp":"2026-12-19T19:58:00Z","activity_type":"{{kind}}"}""";
+        var json = Events.ActivityJson(7, kind, "2026-12-19T19:58:00Z", before: newBranch ? new string('0', 40) : "aaa");
 
-        var e = GitHubEvent.FromRepoActivity("me/secret", JsonDocument.Parse(json).RootElement)!;
+        var e = GitHubEvent.FromRepoActivity(Secret, JsonDocument.Parse(json).RootElement)!;
 
-        Assert.Equal(type, e.Type);
-        Assert.False(e.IsPublic);
+        Assert.Equal(GitHubEvent.PushType, e.Type);
         Assert.Equal("me/secret", e.RepoName);
-        if (e.Push is { } push)
-        {
-            Assert.Equal(newBranch, push.CreatesBranch);
-            Assert.Equal(-7, push.PushId);
-            Assert.Equal("bbb", push.Head);
-        }
-        else
-        {
-            Assert.True(e.PullRequest!.IsMerge);
-        }
+        Assert.False(e.IsPublic);
+        Assert.Equal(newBranch, e.Push!.CreatesBranch);
+        Assert.Equal(7, e.Push.PushId);
+        Assert.Equal("bbb", e.Push.Head);
     }
 
     [Fact]
-    public void Other_repository_activity_is_dropped()
+    public void A_public_repositorys_pushes_are_public_with_its_owners_avatar()
     {
-        var json = """{"id":7,"before":"a","after":"b","ref":"refs/heads/x","timestamp":"2026-12-19T19:58:00Z","activity_type":"branch_deletion"}""";
+        var e = GitHubEvent.FromRepoActivity(Tools, JsonDocument.Parse(Events.ActivityJson(1, "push", "2026-12-19T19:58:00Z")).RootElement)!;
 
-        Assert.Null(GitHubEvent.FromRepoActivity("me/secret", JsonDocument.Parse(json).RootElement));
+        Assert.True(e.IsPublic);
+        Assert.Equal("https://avatars.example/me", e.AvatarUrl);
     }
+
+    [Theory]
+    [InlineData("pr_merge")] // merges come from search, with their numbers
+    [InlineData("branch_deletion")]
+    public void Other_repository_activity_is_dropped(string kind) =>
+        Assert.Null(GitHubEvent.FromRepoActivity(Secret, JsonDocument.Parse(Events.ActivityJson(7, kind, "2026-12-19T19:58:00Z")).RootElement));
 }
