@@ -59,7 +59,7 @@ public class SummaryAndCardsTests
         var cards = _composer.Compose(summary, Now);
 
         Assert.Equal(3, cards.Count);
-        Assert.Equal("Pushed to a private repo · just now", cards[0].State);
+        Assert.Equal("Pushed to a private repo", cards[0].State);
         Assert.Equal("Most active repo: a private repo", cards[1].Details);
         Assert.Equal("Latest: a private repo", cards[2].State);
         var everything = string.Join("|", cards.Select(c =>
