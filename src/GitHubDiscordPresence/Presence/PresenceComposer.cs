@@ -69,8 +69,8 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
     /// <summary>
     /// The cards for this summary, or none when there is nothing to show (the presence is then cleared). The first
     /// card is the main one: commit totals and the latest push. Every card links its top line to the user's profile and
-    /// its bottom line to what it names (public only). No small icon: a coloured dot by the name would read as
-    /// Discord's online/busy/away status.
+    /// its bottom line to what it names (public only). The small icon says which card it is (a commit, a flame, a merge),
+    /// in a glyph on dark grey: never a coloured dot, which would read as Discord's online/busy/away status.
     /// </summary>
     public IReadOnlyList<PresenceCard> Compose(ActivitySummary summary, DateTimeOffset now)
     {
@@ -88,12 +88,20 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
             // The line and button open the newest commit of that push (the repository when it has none we can name).
             var commit = CommitUrl(push);
             cards.Add(Card(totals, $"Pushed to {Name(push.Repo)}", push.Repo, since, commit ?? RepoUrl(push.Repo),
-                commit is null ? null : new PresenceButton($"Open commit {push.Head![..7]}", commit)));
+                commit is null ? null : new PresenceButton($"Open commit {push.Head![..7]}", commit)) with
+            {
+                SmallImageUrl = _icons.Url("card-commit"),
+                SmallText = "Latest push",
+            });
         }
         if (summary.MostActive is { } top && summary.Repos > 1)
             // Like the other cards: the 24-hour count on top, the repository it's about below (where its link is).
             cards.Add(Card($"{top.Commits} of {Count(summary.Commits, "commit")} · last 24h", $"Most active repo: {Name(top.Repo)}",
-                top.Repo, since, RepoUrl(top.Repo)));
+                top.Repo, since, RepoUrl(top.Repo)) with
+            {
+                SmallImageUrl = _icons.Url("card-most-active"),
+                SmallText = "Most active repo",
+            });
         if (summary.LatestMerge is { } merge)
         {
             var which = merge.Repo.IsPublic ? $"{merge.Repo.ShortName} #{merge.Number}" : Name(merge.Repo);
@@ -104,7 +112,11 @@ public sealed class PresenceComposer(string login, string privateImageUrl, Prese
                 since,
                 PullUrl(merge),
                 // The merge card's button opens the pull request it names, not the repository.
-                PullUrl(merge) is { } pull ? new PresenceButton($"Open #{merge.Number}", pull) : null));
+                PullUrl(merge) is { } pull ? new PresenceButton($"Open #{merge.Number}", pull) : null) with
+            {
+                SmallImageUrl = _icons.Url("card-merge"),
+                SmallText = "Merged pull requests",
+            });
         }
         return cards;
     }
