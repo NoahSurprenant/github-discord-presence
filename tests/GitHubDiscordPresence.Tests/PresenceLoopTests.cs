@@ -97,8 +97,8 @@ public sealed class PresenceLoopTests : IDisposable
         }
 
         Assert.Equal("3 commits · 2 repos · last 24h", shown[0].Details);
-        Assert.Equal("Pushed to a private repo · 2m ago", shown[0].State); // not homelab's bot push at 19:59
-        Assert.Contains(shown, c => c.Details == "1 pull request merged · last 24h" && c.State == "Latest: upstream #7 · 1h ago");
+        Assert.Equal("Pushed to a private repo", shown[0].State); // not homelab's bot push at 19:59
+        Assert.Contains(shown, c => c.Details == "1 pull request merged · last 24h" && c.State == "Latest: upstream #7");
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public sealed class PresenceLoopTests : IDisposable
 
         await loop.TurnAsync(default);
 
-        Assert.Equal("Pushed to tools · 5m ago", _display.Shown[^1]!.State);
+        Assert.Equal("Pushed to tools", _display.Shown[^1]!.State);
         Assert.Equal(1, DiscordCalls(http));
 
         // Not every turn: the next try waits.
