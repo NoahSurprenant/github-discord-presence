@@ -5,7 +5,10 @@ namespace GitHubDiscordPresence.Tests;
 /// <summary>Events as the activity source produces them, and the GitHub JSON it reads them from.</summary>
 internal static class Events
 {
-    public static GitHubEvent Push(string id, string repo, bool isPublic, string at, long pushId, string before = "aaa", string head = "bbb", string? org = null) =>
+    /// <summary>The head commit of a test push: a full-length SHA, so the cards can link it.</summary>
+    public const string Head = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0";
+
+    public static GitHubEvent Push(string id, string repo, bool isPublic, string at, long pushId, string before = "aaa", string head = Head, string? org = null) =>
         new(id, GitHubEvent.PushType, isPublic, repo, DateTimeOffset.Parse(at),
             $"https://avatars.example/{org ?? repo.Split('/')[0]}", new PushPayload(pushId, "refs/heads/feature", before, head), null);
 

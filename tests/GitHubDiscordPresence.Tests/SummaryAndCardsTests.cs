@@ -32,8 +32,8 @@ public class SummaryAndCardsTests
         Assert.Equal("Pushed to Grif", main.State);
         Assert.Equal("https://avatars.example/PlayGrifball", main.LargeImageUrl);
         Assert.Equal("PlayGrifball/Grif", main.LargeText);
-        Assert.Equal(new[] { "Open Grif", "GitHub profile" }, main.Buttons.Select(b => b.Label));
-        Assert.Equal("https://github.com/PlayGrifball/Grif", main.Buttons[0].Url);
+        Assert.Equal(new[] { "Open commit b0b0b0b", "GitHub profile" }, main.Buttons.Select(b => b.Label));
+        Assert.Equal("https://github.com/PlayGrifball/Grif/commit/" + Events.Head, main.Buttons[0].Url);
     }
 
     [Fact]
@@ -60,8 +60,8 @@ public class SummaryAndCardsTests
 
         Assert.Equal(3, cards.Count);
         Assert.Equal("Pushed to a private repo", cards[0].State);
-        Assert.Equal("Most active repo: a private repo", cards[1].Details);
-        Assert.Equal("Latest: a private repo", cards[2].State);
+        Assert.Equal("Most active repo: a private repo", cards[1].State);
+        Assert.Equal("Merged: a private repo", cards[2].State);
         var everything = string.Join("|", cards.Select(c =>
             c.Details + "|" + c.State + "|" + c.LargeImageUrl + "|" + c.LargeText + "|" + string.Join("|", c.Buttons.Select(b => b.Label + " " + b.Url))));
         Assert.DoesNotContain("secret", everything, StringComparison.OrdinalIgnoreCase);
@@ -83,7 +83,7 @@ public class SummaryAndCardsTests
         Assert.Equal(2, cards.Count);
         Assert.Equal("1 commit · 1 repo · last 24h", cards[0].Details);
         Assert.Equal("2 pull requests merged · last 24h", cards[1].Details);
-        Assert.Equal("Latest: Grif #812", cards[1].State);
+        Assert.Equal("Merged: Grif #812", cards[1].State);
     }
 
     [Fact]
@@ -117,19 +117,20 @@ public class SummaryAndCardsTests
         var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a"]), (10, [])), Now), Now);
 
         Assert.Equal("1 commit · 1 repo · last 24h", cards[0].Details);
-        Assert.DoesNotContain(cards, c => c.Details.StartsWith("Most active"));
+        Assert.DoesNotContain(cards, c => c.State.StartsWith("Most active"));
     }
 
     [Fact]
-    public void The_most_active_card_says_it_is_a_repository()
+    public void The_most_active_card_counts_on_top_and_names_the_repository_below_like_the_others()
     {
         var events = Parse(
             Events.Push("2", "me/pspsps", true, "2026-12-19T19:00:00Z", 20),
             Events.Push("1", "me/tools", true, "2026-12-19T18:00:00Z", 10));
         var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a", "b"]), (10, ["c"])), Now), Now);
 
-        Assert.Equal("Most active repo: pspsps", cards[1].Details);
-        Assert.Equal("2 commits in the last 24h", cards[1].State);
+        Assert.Equal("2 of 3 commits · last 24h", cards[1].Details);
+        Assert.Equal("Most active repo: pspsps", cards[1].State);
+        Assert.Equal("https://github.com/me/pspsps", cards[1].StateUrl);
     }
 
     [Fact]
@@ -169,12 +170,37 @@ public class SummaryAndCardsTests
     public void Long_names_are_cut_to_Discords_limits()
     {
         var name = new string('x', 200);
-        var events = Parse(Events.Push("1", $"me/{name}", true, "2026-12-19T19:00:00Z", 10));
+        var events = Parse(
+            Events.Push("2", $"me/{name}", true, "2026-12-19T19:00:00Z", 20),
+            Events.Push("1", "me/small", true, "2026-12-19T18:00:00Z", 10));
+        var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a", "b"]), (10, ["c"])), Now), Now);
+
+        Assert.Equal(PresenceComposer.MaxTextLength, cards[0].State.Length);
+        Assert.EndsWith("…", cards[0].State);
+        // The most active card's button names the repository
+        Assert.Equal(PresenceComposer.MaxButtonLabelLength, cards[1].Buttons[0].Label.Length);
+    }
+
+    [Fact]
+    public void The_commits_card_links_the_latest_commit_by_its_short_sha()
+    {
+        const string sha = "0123456789abcdef0123456789abcdef01234567";
+        var events = Parse(Events.Push("1", "me/pspsps", true, "2026-12-19T19:00:00Z", 10, head: sha));
         var card = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((10, ["a"])), Now), Now)[0];
 
-        Assert.Equal(PresenceComposer.MaxTextLength, card.State.Length);
-        Assert.EndsWith("…", card.State);
-        Assert.Equal(PresenceComposer.MaxButtonLabelLength, card.Buttons[0].Label.Length);
+        Assert.Equal("Pushed to pspsps", card.State);
+        Assert.Equal($"https://github.com/me/pspsps/commit/{sha}", card.StateUrl);
+        Assert.Equal(new PresenceButton("Open commit 0123456", $"https://github.com/me/pspsps/commit/{sha}"), card.Buttons[0]);
+    }
+
+    [Fact]
+    public void A_push_without_a_head_commit_links_the_repository()
+    {
+        var events = Parse(Events.Push("1", "me/pspsps", true, "2026-12-19T19:00:00Z", 10, head: ""));
+        var card = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((10, ["a"])), Now), Now)[0];
+
+        Assert.Equal("https://github.com/me/pspsps", card.StateUrl);
+        Assert.Equal(new PresenceButton("Open pspsps", "https://github.com/me/pspsps"), card.Buttons[0]);
     }
 
 

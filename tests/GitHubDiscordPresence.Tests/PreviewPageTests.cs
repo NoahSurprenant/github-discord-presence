@@ -31,6 +31,17 @@ public class PreviewPageTests
     }
 
     [Fact]
+    public void Each_line_note_quotes_the_line_and_says_where_it_goes()
+    {
+        var page = PreviewPage.Render();
+        string E(string s) => System.Net.WebUtility.HtmlEncode(s);
+
+        Assert.Contains(E("Line 1 \"6 of 8 commits · last 24h\" → https://github.com/octocat"), page);
+        Assert.Contains(E("Line 2 \"Most active repo: hello-world\" → https://github.com/octocat/hello-world"), page);
+        Assert.Contains(E("Line 2 \"Merged: a private repo\" → not a link (private)"), page);
+    }
+
+    [Fact]
     public void Private_cards_name_no_private_repository()
     {
         var page = PreviewPage.Render();
