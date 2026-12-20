@@ -19,12 +19,12 @@ public class LinksTests
     private static Dictionary<long, IReadOnlyCollection<string>?> Commits() => new() { [20] = ["a", "b"], [10] = ["c"] };
 
     [Fact]
-    public void Public_lines_link_to_the_repository_and_the_pull_request()
+    public void Public_lines_link_to_the_commit_the_repository_and_the_pull_request()
     {
         var cards = _composer.Compose(ActivitySummarizer.Summarize(Events3(true), Commits(), Now), Now);
 
         Assert.All(cards, c => Assert.Equal("https://github.com/me", c.DetailsUrl));
-        Assert.Equal("https://github.com/me/tools", cards[0].StateUrl); // pushed to
+        Assert.Equal("https://github.com/me/tools/commit/" + Events.Head, cards[0].StateUrl); // the latest commit pushed
         Assert.Equal("https://github.com/me/tools", cards[1].StateUrl); // most active
         Assert.Equal("https://github.com/me/tools/pull/12", cards[2].StateUrl); // the merged pull request
     }
@@ -40,12 +40,13 @@ public class LinksTests
     }
 
     [Fact]
-    public void The_merge_cards_button_opens_the_pull_request()
+    public void Buttons_open_the_commit_the_repository_and_the_pull_request()
     {
         var cards = _composer.Compose(ActivitySummarizer.Summarize(Events3(true), Commits(), Now), Now);
 
         Assert.Equal(new PresenceButton("Open #12", "https://github.com/me/tools/pull/12"), cards[2].Buttons[0]);
-        Assert.Equal(new PresenceButton("Open tools", "https://github.com/me/tools"), cards[0].Buttons[0]); // the others open the repo
+        Assert.Equal(new PresenceButton("Open commit b0b0b0b", "https://github.com/me/tools/commit/" + Events.Head), cards[0].Buttons[0]); // the commit
+        Assert.Equal(new PresenceButton("Open tools", "https://github.com/me/tools"), cards[1].Buttons[0]); // most active: the repo
     }
 
     [Fact]

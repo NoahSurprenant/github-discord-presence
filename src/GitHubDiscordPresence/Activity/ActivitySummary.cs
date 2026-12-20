@@ -15,7 +15,8 @@ public sealed record RepoRef(string? ShortName, string? FullName, string? Avatar
     public static RepoRef Of(GitHubEvent e) => e.IsPublic ? new RepoRef(e.RepoShortName, e.RepoName, e.AvatarUrl) : Private;
 }
 
-public sealed record LatestPush(RepoRef Repo, DateTimeOffset At);
+/// <summary>The latest push; Head is its newest commit (null for a private repository, which is never linked).</summary>
+public sealed record LatestPush(RepoRef Repo, DateTimeOffset At, string? Head = null);
 
 public sealed record MostActiveRepo(RepoRef Repo, int Commits);
 
@@ -79,7 +80,7 @@ public static class ActivitySummarizer
             pushes.Count,
             repos,
             merges.Count,
-            pushes.Count > 0 ? new LatestPush(RepoRef.Of(pushes[0]), pushes[0].CreatedAt) : null,
+            pushes.Count > 0 ? new LatestPush(RepoRef.Of(pushes[0]), pushes[0].CreatedAt, pushes[0].IsPublic ? pushes[0].Push?.Head : null) : null,
             top,
             merges.Count > 0 ? new LatestMerge(RepoRef.Of(merges[0]), merges[0].PullRequest!.Number, merges[0].CreatedAt) : null);
     }

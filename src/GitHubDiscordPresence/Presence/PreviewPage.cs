@@ -48,7 +48,7 @@ public static class PreviewPage
 
     private static GitHubEvent Push(long id, string repo, bool isPublic, DateTimeOffset at) =>
         new($"push-{id}", GitHubEvent.PushType, isPublic, repo, at, OctocatAvatar,
-            new PushPayload(id, "refs/heads/main", "aaa", "bbb"), null);
+            new PushPayload(id, "refs/heads/main", "aaa", id == 1 ? "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d" : "d0dd1f61b33d64e29d8bc1372a94ef6a2fee76a9"), null);
 
     public static string Render()
     {

@@ -17,8 +17,8 @@ The presence rotates every 20 seconds through:
 - pull requests merged in the last 24 hours, and the latest one
 
 Discord's timer counts from your latest push or merge, the same on every card, so it keeps counting while they rotate.
-The top line links to your GitHub profile and the bottom one to the repository or
-pull request it names (public only); the merge card's button opens that pull request. The server member list shows the top line instead of "Playing <app>".
+The top line links to your GitHub profile and the bottom one to what it names (public only): the newest commit of the
+latest push, the most active repository, or the merged pull request. Each card's first button opens the same thing. The server member list shows the top line instead of "Playing <app>".
 
 **Links on Discord's phone app are one line off.** The app sets Discord's documented fields: `details_url` on the
 top line, `state_url` on the bottom. Discord's desktop app and website follow them. The phone app (seen on iPhone,
