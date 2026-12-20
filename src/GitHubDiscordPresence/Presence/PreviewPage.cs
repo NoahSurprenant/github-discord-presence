@@ -89,8 +89,8 @@ public static class PreviewPage
         var buttons = string.Concat(c.Buttons.Select(b => $"""<div class="btn">{E(b.Label)}</div>"""));
         var notes = new List<string>
         {
-            $"Top line → {c.DetailsUrl ?? "not a link"}",
-            $"Bottom line → {c.StateUrl ?? "not a link (private)"}",
+            $"Line 1 \"{c.Details}\" → {c.DetailsUrl ?? "not a link"}",
+            $"Line 2 \"{c.State}\" → {c.StateUrl ?? "not a link (private)"}",
         };
         notes.AddRange(c.Buttons.Select(b => $"\"{b.Label}\" button → {b.Url}"));
         notes.Add($"Picture hover: {c.LargeText}");
