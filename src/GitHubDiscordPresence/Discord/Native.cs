@@ -101,6 +101,11 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void Discord_Activity_SetDetails(DiscordHandle* self, DiscordString* value);
     [DllImport(Lib)] public static extern void Discord_Activity_SetState(DiscordHandle* self, DiscordString* value);
     [DllImport(Lib)] public static extern void Discord_Activity_SetAssets(DiscordHandle* self, DiscordHandle* value);
+    [DllImport(Lib)] public static extern void Discord_Activity_SetTimestamps(DiscordHandle* self, DiscordHandle* value);
+
+    [DllImport(Lib)] public static extern void Discord_ActivityTimestamps_Init(DiscordHandle* self);
+    [DllImport(Lib)] public static extern void Discord_ActivityTimestamps_Drop(DiscordHandle* self);
+    [DllImport(Lib)] public static extern void Discord_ActivityTimestamps_SetStart(DiscordHandle* self, ulong value);
     [DllImport(Lib)] public static extern void Discord_Activity_AddButton(DiscordHandle* self, DiscordHandle* button);
 
     [DllImport(Lib)] public static extern void Discord_ActivityAssets_Init(DiscordHandle* self);

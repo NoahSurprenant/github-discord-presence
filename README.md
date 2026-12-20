@@ -6,7 +6,8 @@ anywhere, so it shows while you're only on your phone.
 ```
 Playing GitHub Presence
   12 commits · 3 repos · last 24h
-  Pushed to Grif · 5m ago
+  Pushed to Grif
+  05:12 elapsed
 ```
 
 The presence rotates every 20 seconds through:
@@ -14,6 +15,8 @@ The presence rotates every 20 seconds through:
 - commits and repositories in the last 24 hours, and the latest push
 - the most active repository (when you pushed to more than one)
 - pull requests merged in the last 24 hours, and the latest one
+
+Discord's timer counts from your latest push or merge, the same on every card, so it keeps counting while they rotate.
 
 **Private repositories are never named, linked or pictured.** They show as "a private repo", with a generic picture
 and no repository button. A day with no pushes or merges clears the presence.

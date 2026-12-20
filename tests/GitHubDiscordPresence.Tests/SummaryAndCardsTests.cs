@@ -29,7 +29,7 @@ public class SummaryAndCardsTests
 
         var main = _composer.Compose(summary, Now)[0];
         Assert.Equal("3 commits · 2 repos · last 24h", main.Details);
-        Assert.Equal("Pushed to Grif · 5m ago", main.State);
+        Assert.Equal("Pushed to Grif", main.State);
         Assert.Equal("https://avatars.example/PlayGrifball", main.LargeImageUrl);
         Assert.Equal("PlayGrifball/Grif", main.LargeText);
         Assert.Equal(new[] { "Open Grif", "GitHub profile" }, main.Buttons.Select(b => b.Label));
@@ -59,9 +59,9 @@ public class SummaryAndCardsTests
         var cards = _composer.Compose(summary, Now);
 
         Assert.Equal(3, cards.Count);
-        Assert.Equal("Pushed to a private repo · just now", cards[0].State);
+        Assert.Equal("Pushed to a private repo", cards[0].State);
         Assert.Equal("Most active repo: a private repo", cards[1].Details);
-        Assert.Equal("Latest: a private repo · 1h ago", cards[2].State);
+        Assert.Equal("Latest: a private repo", cards[2].State);
         var everything = string.Join("|", cards.Select(c =>
             c.Details + "|" + c.State + "|" + c.LargeImageUrl + "|" + c.LargeText + "|" + string.Join("|", c.Buttons.Select(b => b.Label + " " + b.Url))));
         Assert.DoesNotContain("secret", everything, StringComparison.OrdinalIgnoreCase);
@@ -83,7 +83,7 @@ public class SummaryAndCardsTests
         Assert.Equal(2, cards.Count);
         Assert.Equal("1 commit · 1 repo · last 24h", cards[0].Details);
         Assert.Equal("2 pull requests merged · last 24h", cards[1].Details);
-        Assert.Equal("Latest: Grif #812 · 3h ago", cards[1].State);
+        Assert.Equal("Latest: Grif #812", cards[1].State);
     }
 
     [Fact]
@@ -133,6 +133,28 @@ public class SummaryAndCardsTests
     }
 
     [Fact]
+    public void Every_card_counts_from_the_latest_push_or_merge()
+    {
+        // Discord's timer counts from Since; the same on every card, so it doesn't restart when the cards rotate.
+        var events = Parse(
+            Events.Merge("3", "PlayGrifball/Grif", true, "2026-12-19T19:40:00Z", 812),
+            Events.Push("2", "me/pspsps", true, "2026-12-19T19:00:00Z", 20),
+            Events.Push("1", "me/tools", true, "2026-12-19T18:00:00Z", 10));
+        var cards = _composer.Compose(ActivitySummarizer.Summarize(events, Commits((20, ["a", "b"]), (10, ["c"])), Now), Now);
+
+        Assert.Equal(3, cards.Count);
+        Assert.All(cards, c => Assert.Equal(DateTimeOffset.Parse("2026-12-19T19:40:00Z"), c.Since));
+        Assert.All(cards, c => Assert.DoesNotContain(" ago", c.State));
+    }
+
+    [Fact]
+    public void Cards_with_different_start_times_are_not_equal()
+    {
+        PresenceCard Make(string at) => new("d", "s", "i", "t", [], DateTimeOffset.Parse(at));
+        Assert.NotEqual(Make("2026-12-19T19:00:00Z"), Make("2026-12-19T19:05:00Z"));
+    }
+
+    [Fact]
     public void A_quiet_day_shows_nothing()
     {
         var events = Parse(
@@ -155,18 +177,11 @@ public class SummaryAndCardsTests
         Assert.Equal(PresenceComposer.MaxButtonLabelLength, card.Buttons[0].Label.Length);
     }
 
-    [Theory]
-    [InlineData(30, "just now")]
-    [InlineData(5 * 60, "5m ago")]
-    [InlineData(59 * 60 + 59, "59m ago")]
-    [InlineData(3 * 3600 + 120, "3h ago")]
-    public void Ago_reads_naturally(int seconds, string expected) =>
-        Assert.Equal(expected, PresenceComposer.Ago(Now.AddSeconds(-seconds), Now));
 
     [Fact]
     public void Equal_cards_are_equal_by_value()
     {
-        PresenceCard Make() => new("d", "s", "i", "t", [new PresenceButton("l", "u")]);
+        PresenceCard Make() => new("d", "s", "i", "t", [new PresenceButton("l", "u")], DateTimeOffset.UnixEpoch);
         Assert.Equal(Make(), Make());
         Assert.True(Make() == Make());
     }
