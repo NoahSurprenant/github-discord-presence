@@ -2,6 +2,7 @@ using System.Net;
 using GitHubDiscordPresence.Activity;
 using GitHubDiscordPresence.GitHub;
 using GitHubDiscordPresence.Presence;
+using Microsoft.Extensions.Logging;
 
 namespace GitHubDiscordPresence.Tests;
 
@@ -18,6 +19,7 @@ public class CiAndLinksTests
     [InlineData("completed", "success", "failure", CiState.Failing)]
     [InlineData("completed", "success", "pending", CiState.Running)]
     [InlineData("completed", "timed_out", null, CiState.Failing)]
+    [InlineData("completed", "action_required", null, CiState.Running)] // waiting for approval, not failed
     public void Checks_and_statuses_combine_into_one_result(string status, string? conclusion, string? commitStatus, CiState expected) =>
         Assert.Equal(expected, CiStatus.Combine([(status, conclusion)], commitStatus is null ? [] : [commitStatus]));
 
@@ -29,12 +31,75 @@ public class CiAndLinksTests
     public void No_ci_at_all_is_no_result() =>
         Assert.Null(CiStatus.Combine([], []));
 
-    private static (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer)
+    private static (GitHubClient Client, FakeHttp Http) Make(Func<HttpRequestMessage, HttpResponseMessage> answer, ILogger<GitHubClient>? logger = null)
     {
         var fake = new FakeHttp(answer);
         var http = new HttpClient(fake);
         GitHubClient.Configure(http, "token");
-        return (new GitHubClient(http), fake);
+        return (new GitHubClient(http, logger), fake);
+    }
+
+    private static string SearchItem(string repo, int number, string state, string? mergedAt) =>
+        "{\"number\":" + number + ",\"state\":\"" + state + "\",\"repository_url\":\"https://api.github.com/repos/" + repo
+        + "\",\"pull_request\":{\"merged_at\":" + (mergedAt is null ? "null" : "\"" + mergedAt + "\"") + "}}";
+
+    [Fact]
+    public async Task A_pull_request_closed_without_merging_is_passed_over()
+    {
+        var (client, _) = Make(r => r.RequestUri!.AbsolutePath switch
+        {
+            // Newest first: an abandoned one someone just commented on, then a merged one.
+            "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(
+                SearchItem("me/tools", 9, "closed", null), SearchItem("me/tools", 8, "closed", "2026-12-19T18:00:00Z")) + "}"),
+            "/repos/me/tools/pulls/8" => FakeHttp.Json("""{"head":{"sha":"m"}}"""),
+            "/repos/me/tools/commits/m/check-runs" => FakeHttp.Json("""{"total_count":1,"check_runs":[{"status":"completed","conclusion":"success"}]}"""),
+            "/repos/me/tools/commits/m/status" => FakeHttp.Json("""{"statuses":[]}"""),
+            "/repos/me/tools" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"a"}}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        var ci = await client.GetLatestPullRequestCiAsync("me", default);
+
+        Assert.Equal(8, ci!.Number);
+    }
+
+    [Fact]
+    public async Task A_failure_past_the_first_hundred_checks_is_found()
+    {
+        var page1 = string.Join(",", Enumerable.Repeat("""{"status":"completed","conclusion":"success"}""", 100));
+        var (client, _) = Make(r => r.RequestUri!.AbsolutePath switch
+        {
+            "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(SearchItem("me/tools", 8, "open", null)) + "}"),
+            "/repos/me/tools/pulls/8" => FakeHttp.Json("""{"head":{"sha":"m"}}"""),
+            "/repos/me/tools/commits/m/check-runs" => FakeHttp.Json(r.RequestUri.Query.Contains("page=2")
+                ? """{"total_count":101,"check_runs":[{"status":"completed","conclusion":"failure"}]}"""
+                : "{\"total_count\":101,\"check_runs\":[" + page1 + "]}"),
+            "/repos/me/tools/commits/m/status" => FakeHttp.Json("""{"statuses":[]}"""),
+            "/repos/me/tools" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"a"}}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        });
+
+        Assert.Equal(CiState.Failing, (await client.GetLatestPullRequestCiAsync("me", default))!.State);
+    }
+
+    [Fact]
+    public async Task Ci_the_token_may_not_read_is_warned_about_once()
+    {
+        var logger = new ListLogger<GitHubClient>();
+        var (client, _) = Make(r => r.RequestUri!.AbsolutePath switch
+        {
+            "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(SearchItem("me/secret", 3, "open", null)) + "}"),
+            "/repos/me/secret/pulls/3" => FakeHttp.Json("""{"head":{"sha":"s"}}"""),
+            "/repos/me/secret/commits/s/check-runs" => new HttpResponseMessage(HttpStatusCode.Forbidden), // no Checks: read
+            "/repos/me/secret/commits/s/status" => FakeHttp.Json("""{"statuses":[{"state":"success"}]}"""),
+            "/repos/me/secret" => FakeHttp.Json("""{"private":true,"owner":{"avatar_url":"a"}}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+        }, logger);
+
+        await client.GetLatestPullRequestCiAsync("me", default);
+        await client.GetLatestPullRequestCiAsync("me", default);
+
+        Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("check runs"));
     }
 
     [Fact]
