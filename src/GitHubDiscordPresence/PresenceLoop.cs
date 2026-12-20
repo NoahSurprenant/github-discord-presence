@@ -73,7 +73,7 @@ public sealed class PresenceLoop(
         if (_login is not null && now >= _nextPoll)
             await PollAsync(now, ct);
 
-        // Composed every turn, so "5m ago" keeps up between polls.
+        // Composed every turn from the last summary: the cards rotate between polls.
         IReadOnlyList<PresenceCard> cards = _summary is null || _composer is null ? [] : _composer.Compose(_summary, time.GetUtcNow());
         display.Show(cards.Count == 0 ? null : cards[_turn++ % cards.Count]);
     }

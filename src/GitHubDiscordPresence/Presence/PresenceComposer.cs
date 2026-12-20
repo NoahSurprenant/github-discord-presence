@@ -2,20 +2,25 @@ using GitHubDiscordPresence.Activity;
 
 namespace GitHubDiscordPresence.Presence;
 
-/// <summary>One presence to show: Discord's two text lines, the big image with its hover text, and up to two buttons.</summary>
+/// <summary>
+/// One presence to show: Discord's two text lines, the big image with its hover text, up to two buttons, and when
+/// Discord's timer counts from (<paramref name="Since"/>: the latest push or merge, the same on every card, so the timer
+/// keeps counting while the cards rotate; without it Discord would count from each update).
+/// </summary>
 public sealed record PresenceCard(
     string Details,
     string State,
     string? LargeImageUrl,
     string? LargeText,
-    IReadOnlyList<PresenceButton> Buttons)
+    IReadOnlyList<PresenceButton> Buttons,
+    DateTimeOffset? Since)
 {
     // By value, buttons included, so the same card twice isn't sent to Discord twice.
     public bool Equals(PresenceCard? other) =>
         other is not null && Details == other.Details && State == other.State && LargeImageUrl == other.LargeImageUrl
-        && LargeText == other.LargeText && Buttons.SequenceEqual(other.Buttons);
+        && LargeText == other.LargeText && Buttons.SequenceEqual(other.Buttons) && Since == other.Since;
 
-    public override int GetHashCode() => HashCode.Combine(Details, State, LargeImageUrl, LargeText, Buttons.Count);
+    public override int GetHashCode() => HashCode.Combine(Details, State, LargeImageUrl, LargeText, Buttons.Count, Since);
 }
 
 /// <summary>A link button under the presence. Other people see these; Discord doesn't show them on your own profile.</summary>
@@ -39,28 +44,31 @@ public sealed class PresenceComposer(string login, string privateImageUrl)
         if (summary.IsEmpty)
             return [];
 
+        // Discord's timer: time since the latest push or merge, on every card.
+        var since = new[] { summary.LatestPush?.At, summary.LatestMerge?.At }.Max();
         var cards = new List<PresenceCard>();
         if (summary.LatestPush is { } push)
         {
             var totals = summary.Commits > 0
                 ? $"{Count(summary.Commits, "commit")} · {Count(summary.Repos, "repo")} · last 24h"
                 : $"{Count(summary.Pushes, "push", "pushes")} · last 24h";
-            cards.Add(Card(totals, $"Pushed to {Name(push.Repo)} · {Ago(push.At, now)}", push.Repo));
+            cards.Add(Card(totals, $"Pushed to {Name(push.Repo)}", push.Repo, since));
         }
         if (summary.MostActive is { } top && summary.Repos > 1)
-            cards.Add(Card($"Most active repo: {Name(top.Repo)}", $"{Count(top.Commits, "commit")} in the last 24h", top.Repo));
+            cards.Add(Card($"Most active repo: {Name(top.Repo)}", $"{Count(top.Commits, "commit")} in the last 24h", top.Repo, since));
         if (summary.LatestMerge is { } merge)
         {
             var which = merge.Repo.IsPublic ? $"{merge.Repo.ShortName} #{merge.Number}" : Name(merge.Repo);
             cards.Add(Card(
                 $"{Count(summary.MergedPullRequests, "pull request")} merged · last 24h",
-                $"Latest: {which} · {Ago(merge.At, now)}",
-                merge.Repo));
+                $"Latest: {which}",
+                merge.Repo,
+                since));
         }
         return cards;
     }
 
-    private PresenceCard Card(string details, string state, RepoRef repo)
+    private PresenceCard Card(string details, string state, RepoRef repo, DateTimeOffset? since)
     {
         var profile = new PresenceButton("GitHub profile", $"https://github.com/{login}");
         IReadOnlyList<PresenceButton> buttons = repo.IsPublic
@@ -71,23 +79,13 @@ public sealed class PresenceComposer(string login, string privateImageUrl)
             Truncate(state, MaxTextLength),
             repo.IsPublic ? repo.AvatarUrl : privateImageUrl,
             repo.IsPublic ? repo.FullName : "A private repository",
-            buttons);
+            buttons,
+            since);
     }
 
     private static string Name(RepoRef repo) => repo.IsPublic ? repo.ShortName! : "a private repo";
 
     private static string Count(int n, string one, string? many = null) => n == 1 ? $"1 {one}" : $"{n} {many ?? one + "s"}";
-
-    /// <summary>"just now", "5m ago", "3h ago".</summary>
-    public static string Ago(DateTimeOffset at, DateTimeOffset now)
-    {
-        var age = now - at;
-        if (age < TimeSpan.FromMinutes(1))
-            return "just now";
-        if (age < TimeSpan.FromHours(1))
-            return $"{(int)age.TotalMinutes}m ago";
-        return $"{(int)age.TotalHours}h ago";
-    }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 }

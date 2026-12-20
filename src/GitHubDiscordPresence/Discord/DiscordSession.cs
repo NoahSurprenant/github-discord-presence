@@ -181,6 +181,16 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
         if (card.LargeText is not null)
             Native.WithString(&assets, card.LargeText, &Native.Discord_ActivityAssets_SetLargeText);
         Native.Discord_Activity_SetAssets(&activity, &assets);
+
+        if (card.Since is { } since)
+        {
+            // Discord's timer counts from here (milliseconds since the Unix epoch), not from this update.
+            var timestamps = new DiscordHandle();
+            Native.Discord_ActivityTimestamps_Init(&timestamps);
+            Native.Discord_ActivityTimestamps_SetStart(&timestamps, (ulong)since.ToUnixTimeMilliseconds());
+            Native.Discord_Activity_SetTimestamps(&activity, &timestamps);
+            Native.Discord_ActivityTimestamps_Drop(&timestamps);
+        }
         Native.Discord_ActivityAssets_Drop(&assets);
 
         foreach (var b in card.Buttons.Take(2))
