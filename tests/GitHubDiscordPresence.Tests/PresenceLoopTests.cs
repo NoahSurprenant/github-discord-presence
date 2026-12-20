@@ -82,7 +82,7 @@ public sealed class PresenceLoopTests : IDisposable
             "/repos/me/homelab/compare/c1...c2" => FakeHttp.Json("""{"commits":[{"sha":"bot","author":null}]}"""),
             "/repos/me/secret-project/activity" => FakeHttp.Json(Events.Array(Events.ActivityJson(20, "push", "2026-12-19T19:58:00Z", "s1", "s2"))),
             "/repos/me/secret-project/compare/s1...s2" => FakeHttp.Json("""{"commits":[{"sha":"x","author":{"login":"me"}},{"sha":"y","author":{"login":"me"}}]}"""),
-            "/search/issues" => FakeHttp.Json($"""{"items":[{{Events.SearchItemJson("someone/upstream", 7, "2026-12-19T19:00:00Z")}}]}"""),
+            "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("someone/upstream", 7, "2026-12-19T19:00:00Z")) + "}"),
             "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/someone"}}"""),
             _ => null,
         });
