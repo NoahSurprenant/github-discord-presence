@@ -18,7 +18,7 @@ public enum TokenKind
 /// <list type="bullet">
 /// <item>A classic token with <c>repo</c>: every repository the user can push to, private and organizations' too.</item>
 /// <item>A classic token without <c>repo</c>: public repositories only (warned).</item>
-/// <item>A fine-grained token: its one owner's repositories it was given (Metadata: read; Contents: read to count
+/// <item>A fine-grained token: its one owner's repositories it was given (Metadata: read; Contents: read for their activity and
 /// commits); others only where public.</item>
 /// </list>
 /// </summary>

@@ -270,6 +270,25 @@ public class GitHubTests
     }
 
     [Fact]
+    public async Task A_fine_grained_token_without_Contents_is_told_private_pushes_wont_show()
+    {
+        var (client, _) = Make(r => Path(r) switch
+        {
+            "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/secret", true, "2026-12-19T19:00:00Z"))),
+            "/repos/me/secret/commits" => new HttpResponseMessage(HttpStatusCode.Forbidden),
+            "/search/issues" => FakeHttp.Json("""{"items":[]}"""),
+            _ => new HttpResponseMessage(HttpStatusCode.Forbidden),
+        });
+        var logger = new ListLogger<ActivitySource>();
+
+        await new ActivitySource(client, logger, _time).GetAsync("me", Since, TokenKind.FineGrained, default);
+
+        // GitHub puts a repository's activity under Contents: read, so without it private pushes don't show at all.
+        Assert.Contains(logger.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Contents: read")
+            && e.Message.Contains("private pushes don't show"));
+    }
+
+    [Fact]
     public async Task A_fine_grained_token_with_private_repositories_but_a_quiet_day_is_not_warned_about()
     {
         var (client, _) = Make(r => Path(r) switch

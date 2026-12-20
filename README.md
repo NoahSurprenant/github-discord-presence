@@ -43,8 +43,11 @@ GitHub → Settings → Developer settings → Personal access tokens → **Fine
 | --- | --- | --- |
 | Resource owner | your account | |
 | Repository access | All repositories | Seeing your private repositories at all |
-| Repository permissions → Metadata | Read-only (added automatically) | Listing repositories and reading their activity |
-| Repository permissions → Contents | Read-only | Counting the commits in private pushes (without it, private pushes show but count no commits; the log warns) |
+| Repository permissions → Metadata | Read-only (added automatically) | Listing repositories and their visibility |
+| Repository permissions → Contents | Read-only | Reading private repositories' activity (pushes) and commits: without it private pushes don't show at all (the log warns) |
+
+No other permission is needed: search (merged pull requests) takes none and returns what the token can see. "Events"
+under account permissions isn't used.
 
 It is read-only, but it has one owner: it sees your own repositories (forks included), and organizations' and other
 people's only where they are public. Merged pull requests are found everywhere either way.

@@ -55,7 +55,7 @@ public sealed class ActivitySource(GitHubClient github, ILogger<ActivitySource> 
 
     /// <summary>
     /// Once: what this token can't see, logged. A fine-grained token sees only its one owner's repositories (not
-    /// organizations'), and can't count commits without Contents: read.
+    /// organizations'), and without Contents: read can't read their activity or commits.
     /// </summary>
     private async Task CheckSetupAsync(IReadOnlyList<RecentRepo> recent, TokenKind kind, CancellationToken ct)
     {
@@ -75,7 +75,7 @@ public sealed class ActivitySource(GitHubClient github, ILogger<ActivitySource> 
         var privateRepo = recent.FirstOrDefault(r => r.IsPrivate);
         if (privateRepo is not null && !await github.CanReadCommitsAsync(privateRepo.FullName, ct))
             logger.LogWarning(
-                "The fine-grained token can't read commits (Contents: read is missing): private pushes show, but their " +
-                "commits aren't counted");
+                "The fine-grained token has no Contents: read, so private pushes don't show (GitHub puts a repository's " +
+                "activity and commits under Contents); give it Contents: read");
     }
 }
