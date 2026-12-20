@@ -20,9 +20,9 @@ public static class PreviewPage
     private const string GitHubOrgAvatar = "https://avatars.githubusercontent.com/u/9919";
 
     /// <summary>One made-up day: pushes to two repositories and a merged pull request in an organization's.</summary>
-    public static IReadOnlyList<(string Title, PresenceCard Card)> Cards()
+    public static IReadOnlyList<(string Title, PresenceCard Card)> Cards(PresenceIcons? icons = null)
     {
-        var composer = new PresenceComposer(Login, GitHubMark);
+        var composer = new PresenceComposer(Login, GitHubMark, icons);
         var cards = new List<(string, PresenceCard)>();
         foreach (var isPublic in new[] { true, false })
         {
@@ -50,9 +50,10 @@ public static class PreviewPage
         new($"push-{id}", GitHubEvent.PushType, isPublic, repo, at, OctocatAvatar,
             new PushPayload(id, "refs/heads/main", "aaa", id == 1 ? "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d" : "d0dd1f61b33d64e29d8bc1372a94ef6a2fee76a9"), null);
 
-    public static string Render()
+    /// <summary>The page; <paramref name="icons"/> points the small icons at a checkout (CI) instead of master.</summary>
+    public static string Render(PresenceIcons? icons = null)
     {
-        var cards = Cards();
+        var cards = Cards(icons);
         var html = new StringBuilder();
         html.Append("""
             <!doctype html><meta charset="utf-8"><title>Presence preview</title><style>
@@ -62,7 +63,8 @@ public static class PreviewPage
             figure{margin:0}figcaption{font-size:13px;color:#949ba4;margin-bottom:6px;font-weight:600}
             .card{background:#1e1f3a;border-radius:12px;padding:14px 16px;border:1px solid #2b2d4a}
             .head{font-size:14px;margin-bottom:10px;color:#f2f3f5}.row{display:flex;gap:16px;align-items:center}
-            .big{width:80px;height:80px;border-radius:10px;background:#fff;object-fit:cover;flex:none}
+            .pic{position:relative;flex:none}.big{width:80px;height:80px;border-radius:10px;background:#fff;object-fit:cover;flex:none}
+            .small{position:absolute;right:-6px;bottom:-6px;width:28px;height:28px;border-radius:50%;border:3px solid #1e1f3a;background:#1e1f3a}
             .txt{font-size:14px;line-height:1.45}.name{font-weight:700;font-size:16px;color:#f2f3f5}
             .link{text-decoration:underline;text-decoration-color:#80848e}.timer{color:#3ba55c;font-weight:700;margin-top:2px}
             .btn{margin-top:10px;background:#4e5058;border-radius:6px;text-align:center;padding:7px;font-size:14px;font-weight:600;color:#fff}
@@ -86,6 +88,7 @@ public static class PreviewPage
     {
         var elapsed = c.Since is { } since ? Now - since : TimeSpan.Zero;
         var timer = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
+        var small = c.SmallImageUrl is null ? "" : $"<img class=\"small\" src=\"{E(c.SmallImageUrl)}\">";
         var buttons = string.Concat(c.Buttons.Select(b => $"""<div class="btn">{E(b.Label)}</div>"""));
         var notes = new List<string>
         {
@@ -94,9 +97,11 @@ public static class PreviewPage
         };
         notes.AddRange(c.Buttons.Select(b => $"\"{b.Label}\" button → {b.Url}"));
         notes.Add($"Picture hover: {c.LargeText}");
+        if (c.SmallImageUrl is not null)
+            notes.Add($"Small icon hover: {c.SmallText}");
         return $"""
             <figure><figcaption>{E(title)}</figcaption><div class="card"><div class="head">Playing</div><div class="row">
-            <img class="big" src="{E(c.LargeImageUrl ?? GitHubMark)}">
+            <div class="pic"><img class="big" src="{E(c.LargeImageUrl ?? GitHubMark)}">{small}</div>
             <div class="txt"><div class="name">Git</div><div class="{(c.DetailsUrl is null ? "" : "link")}">{E(c.Details)}</div>
             <div class="{(c.StateUrl is null ? "" : "link")}">{E(c.State)}</div><div class="timer">🎮 {timer}</div></div></div>
             {buttons}</div><ul class="notes">{string.Concat(notes.Select(n => $"<li>{E(n)}</li>"))}</ul></figure>

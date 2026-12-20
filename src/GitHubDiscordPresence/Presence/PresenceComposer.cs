@@ -21,22 +21,43 @@ public sealed record PresenceCard(
     /// <summary>Where the bottom line links to (public only), or none.</summary>
     public string? StateUrl { get; init; }
 
+    /// <summary>The small icon in the big picture's corner, or none.</summary>
+    public string? SmallImageUrl { get; init; }
+
+    /// <summary>The small icon's hover text.</summary>
+    public string? SmallText { get; init; }
+
     // By value, buttons included, so the same card twice isn't sent to Discord twice.
     public bool Equals(PresenceCard? other) =>
         other is not null && Details == other.Details && State == other.State && LargeImageUrl == other.LargeImageUrl
         && LargeText == other.LargeText && Buttons.SequenceEqual(other.Buttons) && Since == other.Since
-        && DetailsUrl == other.DetailsUrl && StateUrl == other.StateUrl;
+        && DetailsUrl == other.DetailsUrl && StateUrl == other.StateUrl && SmallImageUrl == other.SmallImageUrl
+        && SmallText == other.SmallText;
 
     public override int GetHashCode() =>
-        HashCode.Combine(Details, State, LargeImageUrl, LargeText, Buttons.Count, Since, StateUrl);
+        HashCode.Combine(Details, State, LargeImageUrl, LargeText, Buttons.Count, Since, StateUrl, SmallImageUrl);
+}
+
+/// <summary>
+/// Where the small icons are: PNGs in this repository's assets/icons (Discord needs a raster image, not an SVG), from
+/// master by default; the preview page points at the checkout's copy.
+/// </summary>
+public sealed record PresenceIcons(string BaseUrl)
+{
+    public static readonly PresenceIcons Default =
+        new("https://raw.githubusercontent.com/NoahSurprenant/github-discord-presence/master/assets/icons/");
+
+    public string Url(string name) => $"{BaseUrl}{name}.png";
 }
 
 /// <summary>A link button under the presence. Other people see these; Discord doesn't show them on your own profile.</summary>
 public sealed record PresenceButton(string Label, string Url);
 
 /// <summary>Turns a summary into the cards the presence rotates through.</summary>
-public sealed class PresenceComposer(string login, string privateImageUrl)
+public sealed class PresenceComposer(string login, string privateImageUrl, PresenceIcons? icons = null)
 {
+    private readonly PresenceIcons _icons = icons ?? PresenceIcons.Default;
+
     private string Profile => $"https://github.com/{login}";
 
     /// <summary>Discord drops a presence whose text lines are longer than this.</summary>

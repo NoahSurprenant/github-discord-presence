@@ -118,6 +118,8 @@ internal static unsafe class Native
     [DllImport(Lib)] public static extern void Discord_ActivityAssets_Drop(DiscordHandle* self);
     [DllImport(Lib)] public static extern void Discord_ActivityAssets_SetLargeImage(DiscordHandle* self, DiscordString* value);
     [DllImport(Lib)] public static extern void Discord_ActivityAssets_SetLargeText(DiscordHandle* self, DiscordString* value);
+    [DllImport(Lib)] public static extern void Discord_ActivityAssets_SetSmallImage(DiscordHandle* self, DiscordString* value);
+    [DllImport(Lib)] public static extern void Discord_ActivityAssets_SetSmallText(DiscordHandle* self, DiscordString* value);
 
     [DllImport(Lib)] public static extern void Discord_ActivityButton_Init(DiscordHandle* self);
     [DllImport(Lib)] public static extern void Discord_ActivityButton_Drop(DiscordHandle* self);

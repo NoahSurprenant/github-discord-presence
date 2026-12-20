@@ -41,7 +41,8 @@ jobs:
         with:
           global-json-file: global.json
       - name: Write the preview page
-        run: dotnet run --project src/GitHubDiscordPresence -c Release -- --preview "$RUNNER_TEMP/preview.html"
+        # The small icons from this checkout (master has them only once merged).
+        run: dotnet run --project src/GitHubDiscordPresence -c Release -- --preview "$RUNNER_TEMP/preview.html" "file://$GITHUB_WORKSPACE/assets/icons/"
       - name: Screenshot it
         run: |
           set -euo pipefail

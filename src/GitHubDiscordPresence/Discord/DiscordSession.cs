@@ -199,6 +199,10 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
             Native.WithString(&assets, card.LargeImageUrl, &Native.Discord_ActivityAssets_SetLargeImage);
         if (card.LargeText is not null)
             Native.WithString(&assets, card.LargeText, &Native.Discord_ActivityAssets_SetLargeText);
+        if (card.SmallImageUrl is not null)
+            Native.WithString(&assets, card.SmallImageUrl, &Native.Discord_ActivityAssets_SetSmallImage);
+        if (card.SmallText is not null)
+            Native.WithString(&assets, card.SmallText, &Native.Discord_ActivityAssets_SetSmallText);
         Native.Discord_Activity_SetAssets(activity, &assets);
 
         if (card.Since is { } since)
@@ -285,6 +289,8 @@ public sealed unsafe class DiscordSession : IPresenceDisplay, IDisposable
         {
             DetailsUrl = "https://example.com/details",
             StateUrl = "https://example.com/state",
+            SmallImageUrl = "https://example.com/small.png",
+            SmallText = "small",
         };
         var activity = new DiscordHandle();
         Native.Discord_Activity_Init(&activity);
