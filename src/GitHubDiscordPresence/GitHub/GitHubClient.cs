@@ -1,19 +1,37 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GitHubDiscordPresence.GitHub;
 
-/// <summary>The few GitHub REST calls the presence needs. The HttpClient carries the token and base address.</summary>
-public sealed class GitHubClient(HttpClient http)
+/// <summary>
+/// The few GitHub REST calls the presence needs. The HttpClient carries the token and base address. The user's event
+/// timeline isn't used: GitHub adds push events to it hours late (36-43 hours on 2026-12-19, against 6 documented),
+/// so pushes come from each repository's activity and merges from search, both current.
+/// </summary>
+public sealed class GitHubClient(HttpClient http, ILogger<GitHubClient>? logger = null, TimeProvider? time = null)
 {
+    private readonly ILogger _logger = logger ?? NullLogger<GitHubClient>.Instance;
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
+    /// <summary>How long a repository's visibility is trusted (a public one made private stops showing within this).</summary>
+    public static readonly TimeSpan RepoInfoFor = TimeSpan.FromHours(1);
+
+    /// <summary>How long a repository that can't be read (gone, no access) is left alone before asking again.</summary>
+    public static readonly TimeSpan UnreadableRepoFor = TimeSpan.FromMinutes(15);
+
+    /// <summary>The most a list or search returns in one page; a full page may mean more weren't read.</summary>
+    private const int PageSize = 100;
+
     public const string ApiBase = "https://api.github.com/";
 
-    /// <summary>The events API keeps the last 300 events; more pages than this would only reach older days.</summary>
-    private const int MaxPages = 3;
+    /// <summary>Repositories by last push, 100 a page: a day's work never reaches past this many.</summary>
+    private const int MaxRepoPages = 5;
 
-    private string? _etag;
-    private IReadOnlyList<GitHubEvent> _events = [];
+    private readonly Dictionary<string, (bool IsPrivate, string? AvatarUrl, DateTimeOffset Until)> _repoInfo = [];
+    private readonly Dictionary<string, DateTimeOffset> _unreadableUntil = [];
 
     /// <summary>Applies the token and the headers GitHub asks API clients to send.</summary>
     public static void Configure(HttpClient http, string token)
@@ -42,32 +60,104 @@ public sealed class GitHubClient(HttpClient http)
         return (doc.RootElement.GetProperty("login").GetString()!, scopes);
     }
 
-    /// <summary>The private repositories the token can see that its user owns.</summary>
-    public async Task<IReadOnlyList<string>> GetOwnPrivateReposAsync(CancellationToken ct)
+    /// <summary>
+    /// The repositories the user can push to (their own, ones they collaborate on, their organizations'), newest push
+    /// first, back to <paramref name="since"/>. Forks count as their own, so work for other people's projects is in.
+    /// </summary>
+    public async Task<IReadOnlyList<RecentRepo>> GetRecentReposAsync(DateTimeOffset since, CancellationToken ct)
     {
-        var repos = new List<string>();
-        for (var page = 1; ; page++)
+        var repos = new List<RecentRepo>();
+        for (var page = 1; page <= MaxRepoPages; page++)
         {
-            using var doc = await GetJsonAsync($"user/repos?visibility=private&affiliation=owner&per_page=100&page={page}", ct);
-            if (doc is null)
-                break;
-            var batch = doc.RootElement.EnumerateArray().Select(r => r.GetProperty("full_name").GetString()!).ToList();
-            repos.AddRange(batch);
-            if (batch.Count < 100)
+            using var doc = await GetJsonAsync(
+                $"user/repos?sort=pushed&direction=desc&affiliation=owner,collaborator,organization_member&per_page=100&page={page}", ct)
+                ?? throw new HttpRequestException("GET /user/repos returned nothing");
+            var batch = doc.RootElement.EnumerateArray().Select(r => new RecentRepo(
+                r.GetProperty("full_name").GetString()!,
+                r.GetProperty("private").GetBoolean(),
+                r.GetProperty("owner").GetProperty("avatar_url").GetString(),
+                r.TryGetProperty("pushed_at", out var p) && p.ValueKind == JsonValueKind.String ? p.GetDateTimeOffset() : null)).ToList();
+            foreach (var r in batch)
+                _repoInfo[r.FullName] = (r.IsPrivate, r.AvatarUrl, _time.GetUtcNow() + RepoInfoFor);
+            repos.AddRange(batch.Where(r => r.PushedAt >= since));
+            if (batch.Count < 100 || batch[^1].PushedAt is not { } last || last < since)
                 break;
         }
         return repos;
     }
 
     /// <summary>
-    /// A private repository's pushes, new branches and merges by <paramref name="login"/> in the last day, from the
-    /// repository activity API, as the events the timeline would have had: what a fine-grained token's timeline
-    /// leaves out. Null if the repository can't be read.
+    /// A repository's pushes by <paramref name="login"/> in the last day, from its activity, which GitHub updates as
+    /// soon as a push lands (unlike the user's event timeline, whose push events can arrive more than a day late).
+    /// Null if the repository can't be read.
     /// </summary>
-    public async Task<IReadOnlyList<GitHubEvent>?> GetRepoActivityAsync(string repo, string login, CancellationToken ct)
+    public async Task<IReadOnlyList<GitHubEvent>?> GetRepoActivityAsync(RecentRepo repo, string login, CancellationToken ct)
     {
-        using var doc = await GetJsonAsync($"repos/{repo}/activity?actor={Uri.EscapeDataString(login)}&time_period=day&per_page=100", ct);
-        return doc?.RootElement.EnumerateArray().Select(a => GitHubEvent.FromRepoActivity(repo, a)).OfType<GitHubEvent>().ToList();
+        using var doc = await GetJsonAsync($"repos/{repo.FullName}/activity?actor={Uri.EscapeDataString(login)}&time_period=day&per_page=100", ct);
+        if (doc is null)
+            return null;
+        if (doc.RootElement.GetArrayLength() >= PageSize)
+            _logger.LogWarning("{Repo} has {Count} or more pushes by {Login} in a day; older ones aren't counted", repo.FullName, PageSize, login);
+        return doc.RootElement.EnumerateArray().Select(a => GitHubEvent.FromRepoActivity(repo, a)).OfType<GitHubEvent>().ToList();
+    }
+
+    /// <summary>
+    /// The user's pull requests merged since <paramref name="since"/>, in any repository on GitHub (search covers
+    /// other people's projects too), each with its repository's visibility and owner's avatar.
+    /// </summary>
+    public async Task<IReadOnlyList<GitHubEvent>> SearchMergedPullRequestsAsync(string login, DateTimeOffset since, CancellationToken ct)
+    {
+        var q = $"is:pr author:{login} is:merged merged:>={since.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}";
+        using var doc = await GetJsonAsync($"search/issues?q={Uri.EscapeDataString(q)}&sort=updated&order=desc&per_page=100", ct)
+            ?? throw new HttpRequestException("search returned nothing");
+        var items = doc.RootElement.GetProperty("items");
+        if (items.GetArrayLength() >= PageSize)
+            _logger.LogWarning("{Count} or more pull requests merged in a day; older ones aren't counted", PageSize);
+        var merged = new List<GitHubEvent>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (!item.TryGetProperty("pull_request", out var pr) || pr.GetProperty("merged_at").ValueKind != JsonValueKind.String)
+                continue;
+            var repo = item.GetProperty("repository_url").GetString()!.Split("/repos/")[1];
+            // A repository we can't read is treated as private: nothing of it is shown.
+            var info = await RepoInfoAsync(repo, ct) ?? (IsPrivate: true, AvatarUrl: (string?)null);
+            merged.Add(GitHubEvent.MergedPullRequest(repo, !info.IsPrivate, info.AvatarUrl,
+                item.GetProperty("number").GetInt32(), pr.GetProperty("merged_at").GetDateTimeOffset()));
+        }
+        return merged;
+    }
+
+    /// <summary>
+    /// A repository's visibility and owner's avatar, from the repository list or asked once. A failed lookup (gone, no
+    /// access, or GitHub's secondary rate limit, which also answers 403) isn't remembered: it is asked again next time.
+    /// </summary>
+    private async Task<(bool IsPrivate, string? AvatarUrl)?> RepoInfoAsync(string repo, CancellationToken ct)
+    {
+        var now = _time.GetUtcNow();
+        if (_repoInfo.TryGetValue(repo, out var known) && now < known.Until)
+            return (known.IsPrivate, known.AvatarUrl);
+        if (_unreadableUntil.TryGetValue(repo, out var until) && now < until)
+            return null;
+        using var response = await http.GetAsync($"repos/{repo}", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            _unreadableUntil[repo] = now + UnreadableRepoFor; // gone or no access: ask again in a while, not every poll
+            return null;
+        }
+        if (!response.IsSuccessStatusCode)
+            return null; // a passing failure (the secondary rate limit's 403): hidden this time, asked again next poll
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var info = (doc.RootElement.GetProperty("private").GetBoolean(), doc.RootElement.GetProperty("owner").GetProperty("avatar_url").GetString());
+        _repoInfo[repo] = (info.Item1, info.Item2, now + RepoInfoFor);
+        _unreadableUntil.Remove(repo);
+        return info;
+    }
+
+    /// <summary>Whether the token can see any private repository at all (for the fine-grained setup check).</summary>
+    public async Task<bool> SeesPrivateRepositoriesAsync(CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync("user/repos?visibility=private&per_page=1", ct);
+        return doc is not null && doc.RootElement.EnumerateArray().Any(r => r.GetProperty("private").GetBoolean());
     }
 
     /// <summary>Whether the token can read <paramref name="repo"/>'s commits (Contents: read, for a fine-grained token).</summary>
@@ -75,43 +165,6 @@ public sealed class GitHubClient(HttpClient http)
     {
         using var response = await http.GetAsync($"repos/{repo}/commits?per_page=1", ct);
         return response.IsSuccessStatusCode;
-    }
-
-    /// <summary>
-    /// The user's events back to <paramref name="since"/>, newest first. Signed in as the user, private repositories'
-    /// events are included and marked not public. The first page is asked for with its last ETag, so an unchanged
-    /// timeline costs nothing against the rate limit; <see cref="EventsPage.PollInterval"/> is GitHub's own
-    /// X-Poll-Interval, which clients are asked to obey.
-    /// </summary>
-    public async Task<EventsPage> GetEventsAsync(string login, DateTimeOffset since, CancellationToken ct)
-    {
-        var events = new List<GitHubEvent>();
-        TimeSpan? poll = null;
-        string? etag = null;
-        for (var page = 1; page <= MaxPages; page++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"users/{Uri.EscapeDataString(login)}/events?per_page=100&page={page}");
-            if (page == 1 && _etag is not null)
-                request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Parse(_etag));
-            using var response = await http.SendAsync(request, ct);
-            if (page == 1)
-                poll = PollInterval(response);
-            if (page == 1 && response.StatusCode == HttpStatusCode.NotModified)
-                return new EventsPage(_events, poll, Changed: false);
-            response.EnsureSuccessStatusCode();
-            if (page == 1)
-                etag = response.Headers.ETag?.ToString();
-
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            var batch = doc.RootElement.EnumerateArray().Select(GitHubEvent.Parse).ToList();
-            events.AddRange(batch);
-            if (batch.Count < 100 || batch[^1].CreatedAt < since)
-                break;
-        }
-        // Only once every page arrived: a 304 for this ETag must mean these events.
-        _etag = etag;
-        _events = events;
-        return new EventsPage(events, poll, Changed: true);
     }
 
     /// <summary>The repository's default branch, or null if the repository can't be read.</summary>
@@ -162,15 +215,8 @@ public sealed class GitHubClient(HttpClient http)
 
     private static bool IsRateLimited(HttpResponseMessage response) =>
         response.Headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.FirstOrDefault() == "0";
-
-    private static TimeSpan? PollInterval(HttpResponseMessage response) =>
-        response.Headers.TryGetValues("X-Poll-Interval", out var values) && int.TryParse(values.FirstOrDefault(), out var seconds)
-            ? TimeSpan.FromSeconds(seconds)
-            : null;
 }
 
 /// <summary>GitHub refused the token itself: a setup error, not an outage, so the service stops.</summary>
 public sealed class TokenRejectedException(string message) : Exception(message);
 
-/// <summary>The timeline, whether it changed since the last call, and how long GitHub asks clients to wait.</summary>
-public sealed record EventsPage(IReadOnlyList<GitHubEvent> Events, TimeSpan? PollInterval, bool Changed);

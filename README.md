@@ -30,11 +30,10 @@ GitHub → Settings → Developer settings → Personal access tokens → **Toke
 
 | Scope | Needed for |
 | --- | --- |
-| `repo` | Private repositories' activity, and counting their commits. Without it only public activity shows (and the log says so). |
+| `repo` | Private repositories (yours and your organizations'), their activity and commits. Without it only public activity shows (and the log says so). |
 
 Nothing else. `repo` also allows writing to your repositories, which the service never does; GitHub has no
-read-only version of it. With it, your activity timeline includes private events, and that one timeline is all the
-service polls.
+read-only version of it. It sees every repository you can push to, organizations' included.
 
 ### Fine-grained token
 
@@ -43,24 +42,25 @@ GitHub → Settings → Developer settings → Personal access tokens → **Fine
 | Setting | Value | Needed for |
 | --- | --- | --- |
 | Resource owner | your account | |
-| Repository access | All repositories | Seeing your private repositories at all (the log warns if it sees none) |
-| Repository permissions → Metadata | Read-only (added automatically) | Listing private repositories and reading their activity |
+| Repository access | All repositories | Seeing your private repositories at all |
+| Repository permissions → Metadata | Read-only (added automatically) | Listing repositories and reading their activity |
 | Repository permissions → Contents | Read-only | Counting the commits in private pushes (without it, private pushes show but count no commits; the log warns) |
 
-It is read-only, but GitHub never puts private events in a fine-grained token's timeline, whatever its permissions
-(the timeline endpoint takes no permission for these tokens; "Events" under account permissions doesn't change it).
-So the service reads public activity from the timeline and, for each of your own private repositories, its
-[activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities): the repository list hourly and
-the activity every 5 minutes. Limits: only repositories your account owns (a fine-grained token has one owner, so
-private organization repositories don't show), and merges appear without a number (private ones never show one
-anyway).
+It is read-only, but it has one owner: it sees your own repositories (forks included), and organizations' and other
+people's only where they are public. Merged pull requests are found everywhere either way.
 
 ## How it works
 
-- **GitHub:** your event timeline (`GET /users/{login}/events`, polled with its ETag at GitHub's requested interval),
-  plus each private repository's activity with a fine-grained token (above).
-  Push events no longer list their commits, so each push's commits are read once from the compare API, and only
-  commits you authored count; a commit pushed twice counts once.
+- **GitHub, pushes:** every minute, the repositories you can push to (your own, forks included, ones you collaborate
+  on, your organizations') sorted by last push, one call; for each with a new push in the last day, its
+  [activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities), which GitHub updates as soon as
+  you push. Each push's commits are read once from the compare API: only commits you authored count, a commit pushed
+  twice counts once, and a push with none of yours (a bot's, such as ArgoCD Image Updater pushing under your account)
+  isn't shown.
+- **GitHub, merges:** your pull requests merged in the last day, by search, in any repository on GitHub, other
+  people's projects included.
+- **Not the event timeline** (`GET /users/{login}/events`): GitHub adds push events to it hours late (we measured
+  36-43 hours in December 2026; the docs say up to 6), so it can't tell what you did today.
 - **Discord:** the [Discord Social SDK](https://discord.com/developers/docs/discord-social-sdk/overview), which
   connects to Discord directly as you. You sign in once with OAuth2's device flow (as on a console: open
   discord.com/activate on your phone and enter the code from the log). The tokens are kept on a volume and renewed

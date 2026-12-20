@@ -22,7 +22,10 @@ public sealed class PresenceLoopTests : IDisposable
         public void Show(PresenceCard? card) => Shown.Add(card);
     }
 
-    /// <summary>GitHub answers normally (one push of one commit); Discord's token endpoint by <paramref name="discord"/>.</summary>
+    /// <summary>
+    /// GitHub answers normally (one public repository pushed to at 19:55, one commit of the user's, no merges);
+    /// Discord's token endpoint by <paramref name="discord"/>.
+    /// </summary>
     private (PresenceLoop Loop, FakeHttp Http, TokenStore Store) Make(
         Func<HttpResponseMessage> discord, Func<HttpRequestMessage, HttpResponseMessage?>? github = null, string token = "ghp_classic")
     {
@@ -35,7 +38,9 @@ public sealed class PresenceLoopTests : IDisposable
             return r.RequestUri.AbsolutePath switch
             {
                 "/user" => WithScopes(FakeHttp.Json("""{"login":"me"}"""), "repo, read:user"),
-                "/users/me/events" => FakeHttp.Json(Events.Array(Events.Push("1", "me/tools", true, "2026-12-19T19:55:00Z", 10))),
+                "/user/repos" => FakeHttp.Json(Events.Array(Events.RepoJson("me/tools", false, "2026-12-19T19:55:00Z"))),
+                "/repos/me/tools/activity" => FakeHttp.Json(Events.Array(Events.ActivityJson(10, "push", "2026-12-19T19:55:00Z"))),
+                "/search/issues" => FakeHttp.Json("""{"items":[]}"""),
                 _ => FakeHttp.Json("""{"commits":[{"sha":"a","author":{"login":"me"}}]}"""),
             };
         });
@@ -48,7 +53,7 @@ public sealed class PresenceLoopTests : IDisposable
             token,
             gh,
             new CommitCounter(gh, NullLogger<CommitCounter>.Instance),
-            new PrivateRepoActivity(gh, _time, NullLogger<PrivateRepoActivity>.Instance),
+            new ActivitySource(gh, NullLogger<ActivitySource>.Instance),
             new DiscordAuth(new HttpClient(fake), 1234, _time, NullLogger<DiscordAuth>.Instance),
             store,
             _display,
@@ -64,46 +69,36 @@ public sealed class PresenceLoopTests : IDisposable
     }
 
     [Fact]
-    public async Task A_fine_grained_token_reads_private_repositories_one_by_one()
+    public async Task Pushes_and_merges_show_from_repositories_and_search_but_a_bots_push_does_not()
     {
-        var (loop, http, store) = Make(() => FakeHttp.Json("{}"), r => r.RequestUri!.AbsolutePath switch
+        var (loop, _, store) = Make(() => FakeHttp.Json("{}"), r => r.RequestUri!.AbsolutePath switch
         {
-            // A fine-grained token: no scopes header, and a timeline without private events.
-            "/user" => FakeHttp.Json("""{"login":"me"}"""),
-            "/user/repos" => FakeHttp.Json("""[{"full_name":"me/secret-project"}]"""),
-            "/repos/me/secret-project/activity" => FakeHttp.Json("""
-                [{"id":7,"before":"aaa","after":"bbb","ref":"refs/heads/main","timestamp":"2026-12-19T19:58:00Z","activity_type":"push","actor":{"login":"me"}}]
-                """),
-            "/repos/me/secret-project/compare/aaa...bbb" => FakeHttp.Json("""{"commits":[{"sha":"x","author":{"login":"me"}},{"sha":"y","author":{"login":"me"}}]}"""),
+            "/user/repos" => FakeHttp.Json(Events.Array(
+                Events.RepoJson("me/homelab", true, "2026-12-19T19:59:00Z"),
+                Events.RepoJson("me/secret-project", true, "2026-12-19T19:58:00Z"),
+                Events.RepoJson("me/tools", false, "2026-12-19T19:55:00Z"))),
+            // Image Updater's digest bump, pushed under the user's account: none of its commits are the user's.
+            "/repos/me/homelab/activity" => FakeHttp.Json(Events.Array(Events.ActivityJson(30, "push", "2026-12-19T19:59:00Z", "c1", "c2"))),
+            "/repos/me/homelab/compare/c1...c2" => FakeHttp.Json("""{"commits":[{"sha":"bot","author":null}]}"""),
+            "/repos/me/secret-project/activity" => FakeHttp.Json(Events.Array(Events.ActivityJson(20, "push", "2026-12-19T19:58:00Z", "s1", "s2"))),
+            "/repos/me/secret-project/compare/s1...s2" => FakeHttp.Json("""{"commits":[{"sha":"x","author":{"login":"me"}},{"sha":"y","author":{"login":"me"}}]}"""),
+            "/search/issues" => FakeHttp.Json("{\"items\":" + Events.Array(Events.SearchItemJson("someone/upstream", 7, "2026-12-19T19:00:00Z")) + "}"),
+            "/repos/someone/upstream" => FakeHttp.Json("""{"private":false,"owner":{"avatar_url":"https://avatars.example/someone"}}"""),
             _ => null,
-        }, token: "github_pat_fine");
+        });
         store.Save(new TokenSet("at", "rt", _time.GetUtcNow().AddDays(7)));
         await loop.SignInAsync(default);
 
-        await loop.TurnAsync(default);
+        var shown = new List<PresenceCard>();
+        for (var i = 0; i < 3; i++)
+        {
+            await loop.TurnAsync(default);
+            shown.Add(_display.Shown[^1]!);
+        }
 
-        var card = _display.Shown[^1]!;
-        Assert.Equal("3 commits · 2 repos · last 24h", card.Details);
-        Assert.Equal("Pushed to a private repo · 2m ago", card.State);
-        Assert.Contains(http.Requests, r => r.RequestUri!.Query.Contains("actor=me") && r.RequestUri.AbsolutePath.EndsWith("/activity"));
-
-        // The repository list and activity aren't asked for every poll.
-        var activityCalls = http.Requests.Count(r => r.RequestUri!.AbsolutePath.EndsWith("/activity"));
-        _time.Advance(TimeSpan.FromMinutes(1));
-        await loop.TurnAsync(default);
-        Assert.Equal(activityCalls, http.Requests.Count(r => r.RequestUri!.AbsolutePath.EndsWith("/activity")));
-    }
-
-    [Fact]
-    public async Task A_classic_token_never_reads_repositories_one_by_one()
-    {
-        var (loop, http, store) = Make(() => FakeHttp.Json("{}"));
-        store.Save(new TokenSet("at", "rt", _time.GetUtcNow().AddDays(7)));
-        await loop.SignInAsync(default);
-
-        await loop.TurnAsync(default);
-
-        Assert.DoesNotContain(http.Requests, r => r.RequestUri!.AbsolutePath is "/user/repos" || r.RequestUri.AbsolutePath.EndsWith("/activity"));
+        Assert.Equal("3 commits · 2 repos · last 24h", shown[0].Details);
+        Assert.Equal("Pushed to a private repo · 2m ago", shown[0].State); // not homelab's bot push at 19:59
+        Assert.Contains(shown, c => c.Details == "1 pull request merged · last 24h" && c.State == "Latest: upstream #7 · 1h ago");
     }
 
     [Fact]
